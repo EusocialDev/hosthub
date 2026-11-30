@@ -148,6 +148,17 @@ class CallAccessTests(TestCase):
         self.assertNotIn(self.other_account_call, calls)
         self.assertEqual(calls.count(),2)
 
+    def test_dashboard_shows_location_for_handled_calls_with_multiple_locations(self):
+        self.call_a.user_name = "Alice"
+        self.call_a.host_status = "resolved"
+        self.call_a.save(update_fields=["user_name", "host_status"])
+
+        self.client.force_login(self.manager_user)
+        response = self.client.get("/dashboard/?date=all&host_status=resolved")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Alice - Downtown", count=2)
+
     def test_inactive_user_sees_no_calls(self):
         self.host_access.is_active = False
         self.host_access.save()
@@ -161,5 +172,3 @@ class CallAccessTests(TestCase):
 
         calls = accessible_calls_for_user(self.host_user)
         self.assertNotIn(self.call_a, calls)
-
-        
