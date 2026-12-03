@@ -8,6 +8,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from testendpoint.utils.phone import _normalize_phone_number
 
 from ..models import OwnerAgentDigest, OwnerAgentMessage
+from .ghl_client import get_contact_communication, send_contact_message
 
 
 class OwnerAgentContextError(RuntimeError):
@@ -217,4 +218,135 @@ def get_call_transcript(
         "display_category": call.display_category,
         "summary": item.summary or call.summary or "",
         "transcript": _transcript_text(call),
+    }
+
+
+def get_ghl_contact_communication(
+    digest: OwnerAgentDigest,
+    call_id: int,
+    *,
+    message_limit: int = 20,
+) -> dict[str, Any]:
+    """Read the latest GHL communication for a call in the active digest."""
+
+    _ensure_sent_digest(digest)
+    item = (
+        digest.items.select_related("call", "call__location")
+        .filter(call_id=call_id)
+        .first()
+    )
+    if item is None:
+        raise OwnerAgentContextError(
+            "That call is not part of the active owner digest."
+        )
+
+    call = item.call
+    location = call.location
+    ghl_location_id = str(getattr(location, "ghl_location_id", "") or "")
+    token_env_var = str(getattr(location, "ghl_api_token_env_var", "") or "")
+    phone = _normalize_phone_number(call.from_number) or ""
+    if not ghl_location_id:
+        raise OwnerAgentContextError(
+            "GHL communication is not configured for this call's location."
+        )
+    if not phone:
+        raise OwnerAgentContextError(
+            "This call does not have a phone number for GHL lookup."
+        )
+
+    result = get_contact_communication(
+        ghl_location_id=ghl_location_id,
+        phone=phone,
+        token_env_var=token_env_var,
+        limit=message_limit,
+    )
+    return {
+        "call_id": call.id,
+        "location_name": location.name if location else "",
+        "phone_number": phone,
+        **result,
+    }
+
+
+def send_ghl_contact_message(
+    digest: OwnerAgentDigest,
+    call_id: int,
+    *,
+    channel: str,
+    message: str,
+    subject: str = "",
+) -> dict[str, Any]:
+    """Send an explicitly approved message to the guest for an active call."""
+
+    _ensure_sent_digest(digest)
+    item = (
+        digest.items.select_related("call", "call__location")
+        .filter(call_id=call_id)
+        .first()
+    )
+    if item is None:
+        raise OwnerAgentContextError(
+            "That call is not part of the active owner digest."
+        )
+
+    call = item.call
+    location = call.location
+    ghl_location_id = str(getattr(location, "ghl_location_id", "") or "")
+    token_env_var = str(getattr(location, "ghl_api_token_env_var", "") or "")
+    phone = _normalize_phone_number(call.from_number) or ""
+    if not ghl_location_id:
+        raise OwnerAgentContextError(
+            "GHL communication is not configured for this call's location."
+        )
+    if not phone:
+        raise OwnerAgentContextError(
+            "This call does not have a phone number for GHL lookup."
+        )
+
+    communication = get_contact_communication(
+        ghl_location_id=ghl_location_id,
+        phone=phone,
+        token_env_var=token_env_var,
+        limit=20,
+    )
+    contact = communication.get("contact")
+    if not contact or not contact.get("id"):
+        if communication.get("contact_candidates"):
+            raise OwnerAgentContextError(
+                "Multiple GHL contacts matched this call's phone number."
+            )
+        raise OwnerAgentContextError(
+            "No matching GHL contact was found for this call."
+        )
+
+    normalized_channel = str(channel or "").strip().upper()
+    reply_message_id = ""
+    thread_id = ""
+    if normalized_channel == "EMAIL":
+        email_messages = [
+            entry
+            for entry in communication.get("messages", [])
+            if "EMAIL" in str(entry.get("message_type") or "").upper()
+        ]
+        if email_messages:
+            latest_email = email_messages[-1]
+            reply_message_id = str(latest_email.get("id") or "")
+            thread_id = str(latest_email.get("thread_id") or "")
+
+    provider_response = send_contact_message(
+        contact_id=str(contact["id"]),
+        channel=normalized_channel,
+        message=message,
+        subject=subject,
+        reply_message_id=reply_message_id,
+        thread_id=thread_id,
+        token_env_var=token_env_var,
+    )
+    return {
+        "call_id": call.id,
+        "location_name": location.name if location else "",
+        "contact": contact,
+        "channel": normalized_channel,
+        "message": str(message).strip(),
+        "provider_response": provider_response,
     }

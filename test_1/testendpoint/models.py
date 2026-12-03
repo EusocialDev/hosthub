@@ -337,6 +337,21 @@ class Location(models.Model):
     logo = models.ImageField(upload_to="location_logos/", blank=True, null=True)
     is_active = models.BooleanField(default=True)
     slug = models.SlugField(max_length=255, unique=True, blank=True, null=True)
+    ghl_location_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        db_index=True,
+        verbose_name="GoHighLevel Location ID",
+        help_text="The GoHighLevel sub-account/location ID used by the owner agent.",
+    )
+    ghl_api_token_env_var = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="GoHighLevel Token Environment Variable",
+        help_text="Environment variable containing this location's GHL token; do not store the token here.",
+    )
 
     transfer_number = models.CharField(max_length=255, blank=True, null=True, verbose_name="Transfer Phone Number")
     transfer_target = models.CharField(

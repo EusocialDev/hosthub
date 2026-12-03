@@ -14,6 +14,13 @@ from .services.ghl_owner_sms import (
     build_owner_sms_payload,
     send_owner_sms,
 )
+from .services.ghl_client import (
+    get_contact_communication,
+    get_conversation_messages,
+    lookup_contact_by_phone,
+    send_contact_message,
+    search_contact_conversations,
+)
 from .services.owner_inbox import _extract_fields, valid_inbound_token
 from .services.digest_context import context_call_matches, search_digest_calls
 from .services.owner_conversation import answer_owner_message, chunk_transcript
@@ -481,6 +488,129 @@ class GHLOwnerSMSTests(SimpleTestCase):
     def test_owner_sms_sender_requires_webhook_configuration(self):
         with self.assertRaises(GHLOwnerSMSDeliveryError):
             send_owner_sms({"phone": "+17347527463", "message": "Hello Dear Owner"})
+
+
+class GHLClientTests(SimpleTestCase):
+    @override_settings(GHL_API_KEY="ghl-api-key")
+    @patch("owner_agent.services.ghl_client.requests.request")
+    def test_lookup_contact_uses_location_id_and_api_headers(self, request):
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = {
+            "contacts": [{"id": "contact-1", "locationId": "location-1"}]
+        }
+        request.return_value.text = ""
+
+        contacts = lookup_contact_by_phone(
+            ghl_location_id="location-1",
+            phone="+17347527463",
+        )
+
+        self.assertEqual(contacts[0]["id"], "contact-1")
+        request.assert_called_once()
+        call = request.call_args
+        self.assertEqual(call.args[:2], ("GET", "https://services.leadconnectorhq.com/contacts/lookup"))
+        self.assertEqual(call.kwargs["params"], {
+            "locationId": "location-1",
+            "phone": "+17347527463",
+        })
+        self.assertEqual(call.kwargs["headers"]["Authorization"], "Bearer ghl-api-key")
+        self.assertEqual(call.kwargs["headers"]["Version"], "v3")
+
+    @override_settings(GHL_API_KEY="ghl-api-key")
+    @patch("owner_agent.services.ghl_client.requests.request")
+    def test_conversation_helpers_use_contact_and_conversation_ids(self, request):
+        request.return_value.status_code = 200
+        request.return_value.json.side_effect = [
+            {"conversations": [{"id": "conversation-1"}]},
+            {"messages": {"messages": [{"id": "message-1"}]}},
+        ]
+        request.return_value.text = ""
+
+        conversations = search_contact_conversations(
+            ghl_location_id="location-1",
+            contact_id="contact-1",
+        )
+        messages = get_conversation_messages(conversation_id="conversation-1")
+
+        self.assertEqual(conversations[0]["id"], "conversation-1")
+        self.assertEqual(messages["messages"]["messages"][0]["id"], "message-1")
+        self.assertEqual(request.call_count, 2)
+
+    @patch("owner_agent.services.ghl_client.get_conversation_messages")
+    @patch("owner_agent.services.ghl_client.search_contact_conversations")
+    @patch("owner_agent.services.ghl_client.lookup_contact_by_phone")
+    def test_contact_communication_returns_latest_messages(
+        self,
+        lookup_contact,
+        search_conversations,
+        get_messages,
+    ):
+        lookup_contact.return_value = [
+            {
+                "id": "contact-1",
+                "name": "Sarah Guest",
+                "phone": "+17347527463",
+            }
+        ]
+        search_conversations.return_value = [
+            {
+                "id": "conversation-1",
+                "type": "TYPE_PHONE",
+                "lastMessageBody": "We will call you back.",
+                "lastMessageType": "TYPE_SMS",
+                "unreadCount": 0,
+            }
+        ]
+        get_messages.return_value = {
+            "messages": {
+                "nextPage": False,
+                "messages": [
+                    {
+                        "id": "message-1",
+                        "messageType": "TYPE_SMS",
+                        "direction": "outbound",
+                        "dateAdded": "2026-12-03T15:00:00Z",
+                        "body": "We will call you back.",
+                        "status": "delivered",
+                    }
+                ],
+            }
+        }
+
+        result = get_contact_communication(
+            ghl_location_id="location-1",
+            phone="+17347527463",
+        )
+
+        self.assertEqual(result["contact"]["name"], "Sarah Guest")
+        self.assertEqual(result["messages"][0]["body"], "We will call you back.")
+        self.assertFalse(result["next_page"])
+
+    @override_settings(GHL_API_KEY="ghl-api-key")
+    @patch("owner_agent.services.ghl_client.requests.request")
+    def test_send_contact_message_posts_to_the_guest_contact(self, request):
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = {
+            "conversationId": "conversation-1",
+            "messageId": "message-2",
+        }
+        request.return_value.text = ""
+
+        result = send_contact_message(
+            contact_id="contact-1",
+            channel="SMS",
+            message="Your reservation is confirmed.",
+        )
+
+        self.assertEqual(result["messageId"], "message-2")
+        call = request.call_args
+        self.assertEqual(call.args[:2], ("POST", "https://services.leadconnectorhq.com/conversations/messages"))
+        self.assertEqual(call.kwargs["json"], {
+            "type": "SMS",
+            "contactId": "contact-1",
+            "message": "Your reservation is confirmed.",
+            "status": "pending",
+        })
 
 
 class OwnerInboxParsingTests(SimpleTestCase):

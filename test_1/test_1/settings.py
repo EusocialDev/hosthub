@@ -275,3 +275,13 @@ GHL_OWNER_AGENT_INBOUND_WEBHOOK_TOKEN = env(
     "GHL_OWNER_AGENT_INBOUND_WEBHOOK_TOKEN",
     default="",
 )
+
+# Direct GoHighLevel API access for owner-agent conversation lookups.
+# Keep the API key in the deployment environment; do not store it in the database.
+GHL_API_BASE_URL = env(
+    "GHL_API_BASE_URL",
+    default="https://services.leadconnectorhq.com",
+)
+GHL_API_KEY = env("GHL_API_KEY", default="")
+GHL_API_VERSION = "v3"
+GHL_API_TIMEOUT_SECONDS = env.int("GHL_API_TIMEOUT_SECONDS", default=10)

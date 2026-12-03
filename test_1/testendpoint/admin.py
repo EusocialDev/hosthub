@@ -12,7 +12,24 @@ from .forms import UserAccessAdminForm
 from django import forms
 
 
-admin.site.register(Location)
+@admin.register(Location)
+class LocationAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "account",
+        "ghl_location_id",
+        "ghl_api_token_env_var",
+        "is_active",
+    )
+    search_fields = (
+        "name",
+        "slug",
+        "account__name",
+        "ghl_location_id",
+        "ghl_api_token_env_var",
+    )
+    list_filter = ("account", "is_active")
+
 admin.site.register(PhoneNumber)
 admin.site.register(Call)
 

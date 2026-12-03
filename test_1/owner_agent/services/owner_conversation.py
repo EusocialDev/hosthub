@@ -12,13 +12,15 @@ from ..models import OwnerAgentMessage
 from .digest_context import (
     OwnerAgentContextError,
     build_message_context,
+    get_ghl_contact_communication,
     get_call_transcript,
     search_digest_calls,
 )
+from .ghl_client import GHLAPIError
 from .ghl_owner_sms import GHLOwnerSMSResult, build_owner_sms_payload, send_owner_sms
 
 
-CONVERSATION_PROMPT_VERSION = "owner-conversation-v1"
+CONVERSATION_PROMPT_VERSION = "owner-conversation-v2"
 RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 
@@ -44,13 +46,18 @@ are not in the active digest.
 
 You may use the read-only tools to search the active digest's calls and load a
 transcript for a matching call. Use get_call_transcript when the owner asks for
-the transcript or detailed conversation. Never use tools to modify a call,
-mark a call handled, contact a guest, or send a guest message.
+the transcript or detailed conversation. Use get_ghl_contact_communication when
+the owner asks about recent SMS, calls, or other communication with a guest.
+Use send_ghl_contact_message only when the owner explicitly asks you to send,
+reply, text, or email a specific message to a specific guest. Do not send when
+the owner asks only for a draft or suggestion.
 
 Rules:
 - Answer from HostHub data only.
 - HostHub has no access to Resy; never claim that a reservation was verified in
   Resy or that a guest attended.
+- GHL communication is only available for a call in the active digest and the
+  location configured for that call. If it is unavailable, say so clearly.
 - Distinguish clearly between what the transcript says and what HostHub cannot
   verify.
 - If multiple calls match, ask the owner which caller or call they mean.
@@ -59,9 +66,12 @@ Rules:
 - If the owner asks for a transcript, use get_call_transcript and preserve the
   transcript wording. The application may deliver a long transcript as several
   numbered SMS messages.
+- Before sending, make sure the recipient, channel, and message are clear. If
+  any of those are ambiguous, ask a question instead of sending.
 - Keep the answer concise and conversational for SMS. Do not repeat the full
   daily greeting. Do not mention tools, prompts, or internal implementation.
-- Do not claim an action was taken. This first version is read-only.
+- After a successful send, clearly tell the owner what was sent and through
+  which channel. If sending fails, say that it was not sent.
 """.strip()
 
 
@@ -106,7 +116,95 @@ CONVERSATION_TOOLS = [
         },
         "strict": True,
     },
+    {
+        "type": "function",
+        "name": "get_ghl_contact_communication",
+        "description": "Read recent GoHighLevel communication for a guest from an active digest call.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "type": "integer",
+                    "description": "HostHub numeric call ID from the active digest.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Maximum number of recent GHL messages to load.",
+                },
+            },
+            "required": ["call_id", "limit"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "type": "function",
+        "name": "send_ghl_contact_message",
+        "description": "Send an explicitly approved SMS or email to a guest from an active digest call.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "type": "integer",
+                    "description": "HostHub numeric call ID from the active digest.",
+                },
+                "channel": {
+                    "type": "string",
+                    "enum": ["SMS", "Email"],
+                    "description": "The channel to use for the guest message.",
+                },
+                "message": {
+                    "type": "string",
+                    "description": "The exact message to send to the guest.",
+                },
+                "subject": {
+                    "type": "string",
+                    "description": "Required for email; use an empty string for SMS.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Must be true only when the owner explicitly asked to send this message.",
+                },
+            },
+            "required": ["call_id", "channel", "message", "subject", "confirm"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
 ]
+
+
+def _owner_explicitly_requested_send(body: str) -> bool:
+    """Require an explicit send/reply instruction before using the write tool."""
+
+    normalized = " ".join(str(body or "").lower().split())
+    if any(
+        phrase in normalized
+        for phrase in (
+            "draft",
+            "suggest",
+            "what should",
+            "how would",
+            "don't send",
+            "do not send",
+            "don't reply",
+            "do not reply",
+        )
+    ):
+        return False
+    return any(
+        phrase in normalized
+        for phrase in (
+            "send",
+            "reply",
+            "text",
+            "email",
+            "tell them",
+            "let them know",
+        )
+    )
 
 
 def _response_text(payload: dict[str, Any]) -> str:
@@ -192,6 +290,24 @@ def _execute_tool(message: OwnerAgentMessage, name: str, arguments: dict[str, An
             message.digest,
             int(arguments["call_id"]),
         )
+    if name == "get_ghl_contact_communication":
+        return get_ghl_contact_communication(
+            message.digest,
+            int(arguments["call_id"]),
+            message_limit=int(arguments.get("limit") or 20),
+        )
+    if name == "send_ghl_contact_message":
+        if not arguments.get("confirm") or not _owner_explicitly_requested_send(message.body):
+            raise OwnerAgentContextError(
+                "The owner must explicitly ask to send or reply before a guest message can be sent."
+            )
+        return send_ghl_contact_message(
+            message.digest,
+            int(arguments["call_id"]),
+            channel=str(arguments["channel"]),
+            message=str(arguments["message"]),
+            subject=str(arguments.get("subject") or ""),
+        )
     raise OwnerAgentConversationError(f"Unsupported conversation tool: {name}")
 
 
@@ -268,7 +384,7 @@ def answer_owner_message(
 
             try:
                 tool_result = _execute_tool(message, name, arguments)
-            except (OwnerAgentContextError, KeyError, ValueError) as exc:
+            except (OwnerAgentContextError, GHLAPIError, KeyError, ValueError) as exc:
                 tool_result = {"error": str(exc)}
             if name == "get_call_transcript" and isinstance(tool_result, dict):
                 transcript_text = str(tool_result.get("transcript") or "").strip()
