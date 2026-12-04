@@ -1,6 +1,6 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import JsonResponse, HttpResponseNotAllowed
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
@@ -1144,7 +1144,8 @@ def location_hours(request, location_slug):
     })
 
 
-@require_GET
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
 def location_hours_status(request, location_slug):
     """Return date hours, or the scheduled open/closed state for date and time.
 
@@ -1157,8 +1158,26 @@ def location_hours_status(request, location_slug):
     AM/PM (for example, ``22:00`` or ``10 PM``).
     """
     location = get_object_or_404(Location, slug=location_slug, is_active=True)
-    requested_date_text = request.GET.get("date")
-    requested_time_text = request.GET.get("time")
+    body = {}
+    if request.method == "POST":
+        if "application/json" in (request.headers.get("Content-Type") or "").lower():
+            try:
+                body = json.loads(request.body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return JsonResponse({"error": "Request body must contain valid JSON."}, status=400)
+            if not isinstance(body, dict):
+                return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
+
+    requested_date_text = request.GET.get("date") or request.POST.get("date") or body.get("date")
+    requested_time_text = request.GET.get("time") or request.POST.get("time") or body.get("time")
+
+    if request.method == "POST" and requested_time_text:
+        return JsonResponse(
+            {
+                "error": "POST accepts date only. Use GET with time to check open status at a specific time."
+            },
+            status=400,
+        )
 
     try:
         location_tz = ZoneInfo(str(location.timezone))

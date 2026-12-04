@@ -103,6 +103,34 @@ class LocationHoursStatusTests(TestCase):
         self.assertFalse(payload["is_closed"])
         self.assertEqual(payload["source"], "business_hours")
 
+    def test_status_accepts_post_with_date_only(self):
+        BusinessHour.objects.create(
+            location=self.location,
+            day_of_week=3,
+            open_time=time(9, 0),
+            close_time=time(17, 0),
+        )
+
+        response = self.client.post(
+            "/test/api/hours/hours-main/status/",
+            data=json.dumps({"date": "2026-11-19"}),
+            content_type="application/json",
+        )
+
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["hours"], {"open": "09:00", "close": "17:00"})
+        self.assertFalse(payload["is_closed"])
+
+    def test_status_rejects_time_in_post_request(self):
+        response = self.client.post(
+            "/test/api/hours/hours-main/status/",
+            data={"date": "2026-11-19", "time": "10:00"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("date only", response.json()["error"])
+
     def test_status_uses_special_date_override(self):
         BusinessHour.objects.create(
             location=self.location,
