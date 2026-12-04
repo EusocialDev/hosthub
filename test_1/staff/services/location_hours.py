@@ -60,6 +60,50 @@ def get_active_date_override(location, date) -> DateOverride | None:
     ).first()
 
 
+def get_location_hours_for_date(location, requested_date: date_type) -> dict:
+    """Return the effective operating hours for one local calendar date."""
+
+    override = get_active_date_override(location, requested_date)
+    if override:
+        hours = _hours_payload(override.open_time, override.close_time)
+        return {
+            "is_closed": override.is_closed or not hours,
+            "reason_code": "date_override_closed" if override.is_closed or not hours else "date_override",
+            "reason": (
+                f"Closed: {override.name}"
+                if override.is_closed or not hours
+                else f"Special hours: {override.name}"
+            ),
+            "source": "date_override",
+            "override_name": override.name,
+            "hours": hours,
+        }
+
+    business_hour = get_business_hour_for_day(location, requested_date.weekday())
+    hours = (
+        _hours_payload(business_hour.open_time, business_hour.close_time)
+        if business_hour and not business_hour.is_closed
+        else None
+    )
+    is_closed = not bool(hours)
+    return {
+        "is_closed": is_closed,
+        "reason_code": "regular_hours" if not is_closed else "regular_hours_closed",
+        "reason": (
+            "Regular business hours"
+            if not is_closed
+            else (
+                "Closed in the regular schedule"
+                if business_hour and business_hour.is_closed
+                else "No regular hours are configured"
+            )
+        ),
+        "source": "business_hours",
+        "override_name": None,
+        "hours": hours,
+    }
+
+
 def _time_is_within_hours(open_time, close_time, requested_time) -> bool:
     """Return whether a local time falls inside an hours interval.
 

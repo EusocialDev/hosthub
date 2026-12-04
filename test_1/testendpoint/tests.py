@@ -84,6 +84,25 @@ class LocationHoursStatusTests(TestCase):
         self.assertEqual(response.json()["reason_code"], "regular_hours")
         self.assertEqual(response.json()["hours"], {"open": "09:00", "close": "17:00"})
 
+    def test_status_returns_hours_when_time_is_omitted(self):
+        BusinessHour.objects.create(
+            location=self.location,
+            day_of_week=3,
+            open_time=time(9, 0),
+            close_time=time(17, 0),
+        )
+
+        response = self.client.get(
+            "/test/api/hours/hours-main/status/",
+            {"date": "2026-11-19"},
+        )
+
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["hours"], {"open": "09:00", "close": "17:00"})
+        self.assertFalse(payload["is_closed"])
+        self.assertEqual(payload["source"], "business_hours")
+
     def test_status_uses_special_date_override(self):
         BusinessHour.objects.create(
             location=self.location,

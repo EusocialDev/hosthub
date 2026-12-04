@@ -1146,12 +1146,15 @@ def location_hours(request, location_slug):
 
 @require_GET
 def location_hours_status(request, location_slug):
-    """Return the scheduled open/closed state for a local date and time.
+    """Return date hours, or the scheduled open/closed state for date and time.
 
     The date may be relative, ISO, US numeric, or natural language (for
     example, ``tonight``, ``tomorrow``, ``this Thursday``, ``2026-11-26``,
     ``11/26/2026``, ``11/26``, or ``November 26th``).
-    The time may be 24-hour or AM/PM (for example, ``22:00`` or ``10 PM``).
+    The time is optional. When omitted, the endpoint returns the effective
+    operating hours for the requested date. When supplied, it returns whether
+    the location is open at that date and time. The time may be 24-hour or
+    AM/PM (for example, ``22:00`` or ``10 PM``).
     """
     location = get_object_or_404(Location, slug=location_slug, is_active=True)
     requested_date_text = request.GET.get("date")
@@ -1162,11 +1165,12 @@ def location_hours_status(request, location_slug):
     except ZoneInfoNotFoundError:
         location_tz = ZoneInfo("UTC")
 
-    if not requested_date_text or not requested_time_text:
+    if not requested_date_text:
         return JsonResponse(
             {
-                "error": "Both date and time are required.",
+                "error": "Date is required.",
                 "examples": [
+                    "?date=2026-11-26",
                     "?date=2026-11-26&time=10:00",
                     "?date=November%2026th&time=10%20PM",
                 ],
@@ -1202,6 +1206,23 @@ def location_hours_status(request, location_slug):
             status=400,
         )
 
+    response = {
+        "location": location.name,
+        "location_slug": location.slug,
+        "timezone": str(location.timezone),
+        "reservation_date": requested_date.strftime("%m/%d/%Y"),
+    }
+
+    if not requested_time_text:
+        from staff.services.location_hours import get_location_hours_for_date
+
+        return JsonResponse(
+            {
+                **response,
+                **get_location_hours_for_date(location, requested_date),
+            }
+        )
+
     try:
         requested_time = parse_natural_time(requested_time_text)
         if requested_time is None:
@@ -1219,15 +1240,10 @@ def location_hours_status(request, location_slug):
 
     from staff.services.location_hours import get_location_open_status
 
-    result = get_location_open_status(location, requested_date, requested_time)
-
     return JsonResponse(
         {
-            "location": location.name,
-            "location_slug": location.slug,
-            "timezone": str(location.timezone),
-            "reservation_date": requested_date.strftime("%m/%d/%Y"),
+            **response,
             "reservation_time": requested_time.strftime("%I:%M %p").lstrip("0"),
-            **result,
+            **get_location_open_status(location, requested_date, requested_time),
         }
     )
