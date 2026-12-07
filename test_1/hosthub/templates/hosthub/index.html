@@ -247,7 +247,7 @@
                   </div>
             
                 {% for call in calls %}
-                <article class="message-item {% if call.host_status == 'resolved' %}resolved{% endif %} {% if forloop.first %}selected{% endif %}" 
+                <article class="message-item {% if call.host_status == 'resolved' %}resolved{% endif %} {% if call.reservation_action == 'cancel' %}reservation-cancellation{% endif %} {% if forloop.first %}selected{% endif %}"
                         data-call-id = "{{ call.id }}"
                         data-call-location="{{call.location.name|default:''}}"
                         data-user-name="{{ call.user_name|default:'' }}"
@@ -255,6 +255,7 @@
                         data-to-number="{{ call.to_number|default:'' }}"
                         data-category="{{ call.get_display_category_display }}"
                         data-category-value="{{ call.display_category }}"
+                        data-reservation-action="{{ call.reservation_action|default:'' }}"
                         data-summary="{{ call.summary|default:'' }}"
                         data-full-trasncript="{{call.transcripts|default:''}}"
                         data-created-at="{% if call.created_at %}{{ call.created_at|date:'M d, Y g:i A' }}{% endif %}"
@@ -304,7 +305,9 @@
                             {% endif %}
                         </time>
                     </div>
-                    <div class="message-category">{{ call.get_display_category_display }}</div>
+                    <div class="message-category">
+                        {% if call.reservation_action == 'cancel' %}Reservation Cancellation{% elif call.reservation_action == 'update' %}Reservation Update{% else %}{{ call.get_display_category_display }}{% endif %}
+                    </div>
                     {% if call.display_category == 'carryout' or call.display_category == 'private events' or call.display_category == 'reservation' %}
                         {% if call.host_status != 'resolved' %}
                             <span class="needs-action-tag">Needs Action</span>
@@ -422,13 +425,14 @@
       <section class="mobile-list-view">
       {% for call in calls %}
 
-        <article class="mobile-call-card"
+        <article class="mobile-call-card{% if call.reservation_action == 'cancel' %} reservation-cancellation{% endif %}"
             data-call-id="{{ call.id }}"
             data-user-name="{{ call.user_name|default:'' }}"
             data-from-number="{{ call.from_number|default:'' }}"
             data-to-number="{{ call.to_number|default:'' }}"
             data-category="{{ call.get_display_category_display }}"
             data-category-value="{{ call.display_category }}"
+            data-reservation-action="{{ call.reservation_action|default:'' }}"
             data-summary="{{ call.summary|default:'' }}"
             data-full-trasncript="{{call.transcripts|default:''}}"
             data-created-at="{% if call.created_at %}{{ call.created_at|date:'M d, Y g:i A' }}{% endif %}"
@@ -458,7 +462,7 @@
  
             <div class="mobile-call-top">
                 <span class="mobile-call-category">
-                    {{ call.get_display_category_display}}
+                    {% if call.reservation_action == 'cancel' %}Reservation Cancellation{% elif call.reservation_action == 'update' %}Reservation Update{% else %}{{ call.get_display_category_display}}{% endif %}
                 </span>
 
               {% if call.host_status == 'resolved' %}

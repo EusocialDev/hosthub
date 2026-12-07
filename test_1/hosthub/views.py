@@ -234,6 +234,9 @@ def mark_call_handled(request, call_id):
                     "error": "Disposition is required to resolve a call"
                 }, status=400)
 
+            if disposition == "reservation_canceled" and call.display_category == "reservation":
+                call.reservation_action = "cancel"
+
             call.mark_resolved(handled_by_user=request.user, disposition=disposition)
 
             status = "resolved"
@@ -251,6 +254,7 @@ def mark_call_handled(request, call_id):
             "handled_by_display": call.get_handled_by_display() if call.handled_by_user else None,
             "disposition": call.disposition,
             "disposition_display": call.get_disposition_display() if call.disposition else None,
+            "reservation_action": call.reservation_action,
             "handled_at": call.handled_at.isoformat() if call.handled_at else None,
             "message": f"Call marked as {status}"
         })

@@ -28,6 +28,16 @@ DISPOSITION_CHOICES = [
     ("other", "Other"),
 ]
 
+# Reservation intent is separate from disposition: it describes what the
+# caller wanted, even before a host handles the call.
+RESERVATION_ACTION_CHOICES = [
+    ("new", "New reservation"),
+    ("update", "Update reservation"),
+    ("cancel", "Cancel reservation"),
+    ("question", "Reservation question"),
+    ("other", "Other reservation request"),
+]
+
 WEEKDAY_CHOICES = [
     (0, "Monday"),
     (1, "Tuesday"),
@@ -120,6 +130,15 @@ class Call(models.Model):
             ("other", "Other"),
             ("private_events", "Private Events"),
         ]
+    )
+
+    reservation_action = models.CharField(
+        max_length=20,
+        choices=RESERVATION_ACTION_CHOICES,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="The caller's reservation intent, independent of how the call was handled.",
     )
 
     #Ingestion status

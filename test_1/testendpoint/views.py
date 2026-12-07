@@ -32,6 +32,7 @@ from testendpoint.utils.time_parsing import parse_natural_time
 from django.views.decorators.cache import never_cache
 from django.http import Http404
 from testendpoint.utils.phone import _normalize_phone_number
+from testendpoint.services.reservation import classify_reservation_action
 import requests
 import json
 from testendpoint.services.account_preauth import *
@@ -859,6 +860,12 @@ def upsert_call_from_bland_json(call: dict):
     display_category = get_display_category_from_tags(pathway_tags)
     variables = call.get("variables") or {}
     user_name = variables.get("user_name")
+    reservation_action = classify_reservation_action(
+        category=display_category,
+        variables=variables,
+        summary=call.get("summary") or "",
+        disposition=call.get("disposition"),
+    )
 
     # Resolve tenant context from business phone number
     raw_to_number = call.get("to")
@@ -904,6 +911,10 @@ def upsert_call_from_bland_json(call: dict):
         "metadata": call.get("metadata"),
         "display_category": display_category,
     }
+    if reservation_action:
+        defaults["reservation_action"] = reservation_action
+    elif display_category != "reservation":
+        defaults["reservation_action"] = None
 
     with transaction.atomic():
         obj, _created = Call.objects.update_or_create(

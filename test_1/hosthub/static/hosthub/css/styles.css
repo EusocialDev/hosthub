@@ -270,6 +270,19 @@ body {
     background-color: #f5f5f5;
 }
 
+.message-item.reservation-cancellation {
+    border-left: 4px solid #dc2626;
+}
+
+.message-item.reservation-cancellation.selected {
+    --selected-bg: rgba(220, 38, 38, 0.10);
+    --selected-border: rgba(220, 38, 38, 0.38);
+}
+
+.message-item.reservation-cancellation .message-category {
+    color: #b91c1c;
+}
+
 .message-header {
     display: flex;
     align-items: center;
@@ -1221,6 +1234,16 @@ background: white;
     color: #7e22ce;
 }
 
+.mobile-call-card.reservation-cancellation {
+    border-left: 4px solid #dc2626;
+}
+
+.mobile-call-card.reservation-cancellation .mobile-call-category {
+    background: rgba(220, 38, 38, 0.10);
+    border-color: rgba(220, 38, 38, 0.28);
+    color: #b91c1c;
+}
+
 
 /* =========================
    RESOLVED STATE
@@ -1616,4 +1639,4 @@ background: white;
     .mobile-shell {
         display: block;
     }
-} 
+}

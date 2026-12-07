@@ -210,6 +210,7 @@ function selectCall(element) {
     toNumber: element.dataset.toNumber || "",
     category: element.dataset.category || "",
     categoryValue: element.dataset.categoryValue || "",
+    reservationAction: element.dataset.reservationAction || "",
     summary: element.dataset.summary || "",
     fullTranscript: element.dataset.fullTranscript || "",
     createdAt: element.dataset.createdAt || "",
@@ -257,7 +258,15 @@ function selectCall(element) {
     smsButtonContainer.style.display = "none";
   }
 
-  document.getElementById("panelTitle").textContent = call.category || "Call Details";
+  const isReservationCancellation =
+    call.categoryValue === "reservation" && call.reservationAction === "cancel";
+  const isReservationUpdate =
+    call.categoryValue === "reservation" && call.reservationAction === "update";
+  document.getElementById("panelTitle").textContent = isReservationCancellation
+    ? "Reservation Cancellation"
+    : isReservationUpdate
+    ? "Reservation Update"
+    : (call.category || "Call Details");
 
   const customerInfo = document.getElementById("customerInfo");
   const customerName = document.getElementById("customerName");
@@ -273,7 +282,9 @@ function selectCall(element) {
 
   const requestDetailsTitleEl = document.getElementById("requestDetailsTitle");
   let requestTitle = "Request Details";
-  if (call.categoryValue === "reservation") requestTitle = "Reservation Request Details";
+  if (isReservationCancellation) requestTitle = "Reservation Cancellation Details";
+  else if (isReservationUpdate) requestTitle = "Reservation Update Details";
+  else if (call.categoryValue === "reservation") requestTitle = "Reservation Request Details";
   else if (call.categoryValue === "carryout") requestTitle = "Carryout Details";
   else if (call.categoryValue === "leave_message") requestTitle = "Message Details";
   requestDetailsTitleEl.textContent = requestTitle;
@@ -292,7 +303,7 @@ function selectCall(element) {
   priceWarningsSection.style.display = "none";
 
   const callInfo = [
-    { label: "Type", value: call.category || "N/A" },
+    { label: "Type", value: isReservationCancellation ? "Reservation Cancellation" : isReservationUpdate ? "Reservation Update" : (call.category || "N/A") },
     { label: "Received", value: call.createdAt || "N/A" },
   ];
 
@@ -330,7 +341,12 @@ function selectCall(element) {
     if (call.reservationGuests) requestDetails.push({ label: "Guests", value: call.reservationGuests });
     if (call.reservationDate) requestDetails.push({ label: "Reservation date", value: call.reservationDate });
     if (call.reservationTime) requestDetails.push({ label: "Reservation time", value: call.reservationTime });
-    if (call.reservationRequest) requestDetails.push({label: "Request", value: call.reservationRequest});
+    if (call.reservationRequest) {
+      requestDetails.push({
+        label: isReservationCancellation ? "Cancellation request" : "Request",
+        value: call.reservationRequest,
+      });
+    }
     if (call.leaveMessage) requestDetails.push({ label: "Update Request", value: call.leaveMessage });
   }
 
@@ -603,6 +619,16 @@ function updateCallStatus(callId, action, disposition=null, fromDetailsPanel = f
           callItem.dataset.handledAt = data.handled_at || "";
           callItem.dataset.disposition = data.disposition || "";
           callItem.dataset.dispositionDisplay = data.disposition_display || "";
+          callItem.dataset.reservationAction = data.reservation_action || callItem.dataset.reservationAction || "";
+
+          if (
+            callItem.dataset.categoryValue === "reservation" &&
+            callItem.dataset.reservationAction === "cancel"
+          ) {
+            callItem.classList.add("reservation-cancellation");
+            const categoryDiv = callItem.querySelector(".message-category");
+            if (categoryDiv) categoryDiv.textContent = "Reservation Cancellation";
+          }
                 
           const checkbox = callItem.querySelector(".checkbox");
           if (checkbox) checkbox.replaceWith(createCheckIcon());

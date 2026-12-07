@@ -17,6 +17,35 @@ from .models import (
     RetellPhoneConfiguration,
 )
 from .services.reports import build_daily_call_report
+from .services.reservation import classify_reservation_action
+
+
+class ReservationActionClassificationTests(TestCase):
+    def test_unhandled_cancellation_is_classified_from_summary(self):
+        action = classify_reservation_action(
+            category="reservation",
+            variables={"request": "Please cancel my reservation for tonight."},
+            summary="The caller requested cancellation of a reservation.",
+        )
+
+        self.assertEqual(action, "cancel")
+
+    def test_structured_action_takes_precedence(self):
+        action = classify_reservation_action(
+            category="reservation",
+            variables={"reservation_intent": "update"},
+            summary="The caller wants to cancel a prior reservation.",
+        )
+
+        self.assertEqual(action, "update")
+
+    def test_non_reservation_calls_have_no_reservation_action(self):
+        action = classify_reservation_action(
+            category="carryout",
+            variables={"request": "cancel my order"},
+        )
+
+        self.assertIsNone(action)
 
 
 class DailyCallReportTests(TestCase):

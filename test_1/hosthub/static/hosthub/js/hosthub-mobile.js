@@ -71,6 +71,7 @@ function getMobileCallData(card) {
         toNumber: card.dataset.toNumber || "",
         category: card.dataset.category || "",
         categoryValue: card.dataset.categoryValue || "",
+        reservationAction: card.dataset.reservationAction || "",
         summary: card.dataset.summary || "",
         fullTranscript: card.dataset.fullTranscript || "",
         createdAt: card.dataset.createdAt || "",
@@ -80,6 +81,7 @@ function getMobileCallData(card) {
         reservationDate: card.dataset.reservationDate || "",
         reservationTime: card.dataset.reservationTime || "",
         reservationGuests: card.dataset.reservationGuests || "",
+        reservationRequest: card.dataset.reservationRequest || "",
         orderSummary: card.dataset.orderSummary || "",
         totalPrice: card.dataset.totalPrice || "",
         partyDate: card.dataset.partyDate || "",
@@ -103,6 +105,12 @@ function buildMobileRequestDetails(call) {
         if (call.reservationGuests) requestDetails.push({ label: "Guests", value: call.reservationGuests });
         if (call.reservationDate) requestDetails.push({ label: "Reservation date", value: call.reservationDate });
         if (call.reservationTime) requestDetails.push({ label: "Reservation time", value: call.reservationTime });
+        if (call.reservationRequest) {
+            requestDetails.push({
+                label: call.reservationAction === "cancel" ? "Cancellation request" : "Request",
+                value: call.reservationRequest,
+            });
+        }
         if (call.leaveMessage) requestDetails.push({ label: "Update Request", value: call.leaveMessage });
     }
 
@@ -139,7 +147,9 @@ function buildMobileRequestDetails(call) {
     return requestDetails;
 }
 
-function getMobileRequestDetailsTitle(categoryValue){
+function getMobileRequestDetailsTitle(categoryValue, reservationAction){
+    if(categoryValue === 'reservation' && reservationAction === 'cancel') return "Reservation Cancellation details";
+    if(categoryValue === 'reservation' && reservationAction === 'update') return "Reservation Update details";
     if(categoryValue === 'reservation') return "Reservation Request details";
     if(categoryValue === 'private_events') return "Private Event details";
     if(categoryValue === 'carryout') return "Carryout details";
@@ -216,14 +226,18 @@ function selectMobileCall(card) {
     if (!shell || !detailsView) return;
     const call = getMobileCallData(card);
     const requestDetails = buildMobileRequestDetails(call);
-    const requestTitle = getMobileRequestDetailsTitle(call.categoryValue);
+    const isReservationCancellation =
+      call.categoryValue === "reservation" && call.reservationAction === "cancel";
+    const isReservationUpdate =
+      call.categoryValue === "reservation" && call.reservationAction === "update";
+    const requestTitle = getMobileRequestDetailsTitle(call.categoryValue, call.reservationAction);
 
     detailsView.innerHTML = `
       <div class="mobile-details-header">
         <button class="mobile-details-back-btn" type="button" onclick="closeMobileDetails()">← Back</button>
   
         <div class="mobile-details-header-text">
-          <div class="mobile-details-title">${call.userName || 'Guest'} • ${formatMobileCategory(call.categoryValue)}</div>
+          <div class="mobile-details-title">${call.userName || 'Guest'} • ${isReservationCancellation ? 'Reservation Cancellation' : isReservationUpdate ? 'Reservation Update' : formatMobileCategory(call.categoryValue)}</div>
           <div class="mobile-details-subtitle">${call.createdAt || ''}</div>
         </div>
       </div>
@@ -262,7 +276,7 @@ function selectMobileCall(card) {
 
     const callInfo = [
         { label: "Phone", value: call.fromNumber || "Unknown" },
-        { label: "Type", value: call.category || "Unknown" },
+        { label: "Type", value: isReservationCancellation ? "Reservation Cancellation" : isReservationUpdate ? "Reservation Update" : (call.category || "Unknown") },
         { label: "Received", value: call.createdAt || "—" },
     ];
     
