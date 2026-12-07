@@ -284,10 +284,6 @@ body {
     --selected-border: rgba(220, 38, 38, 0.38);
 }
 
-.message-item.reservation-cancellation .message-category {
-    color: #b91c1c;
-}
-
 .message-header {
     display: flex;
     align-items: center;
@@ -316,6 +312,7 @@ body {
     font-weight: 600;
     margin-bottom: 8px;
     font-size: 15px;
+    color: #111827;
 }
 
 .message-content {
