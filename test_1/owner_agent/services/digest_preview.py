@@ -12,7 +12,8 @@ from django.utils import timezone as django_timezone
 from testendpoint.models import Account, Call
 from testendpoint.utils.phone import _normalize_phone_number
 
-from .assessment import assess_call
+from ..models import OwnerAgentAssessment
+from .assessment import apply_communication_review, assess_call
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ def _item(
     *,
     include_phone: bool = False,
     analysis: Any | None = None,
+    communication_review: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     item = {
         "call_id": call.id,
@@ -124,6 +126,8 @@ def _item(
         "explanation": result.explanation,
         "basis": result.basis,
     }
+    if communication_review is not None:
+        item["communication_review"] = communication_review
     if include_phone:
         item["phone_number"] = _format_phone_number(call.from_number)
     return item
@@ -134,11 +138,25 @@ def _count_phrase(count: int, singular: str, plural: str | None = None) -> str:
 
 
 def _context_lines(context_items: list[dict[str, Any]]) -> list[str]:
+    communication_items = [
+        item
+        for item in context_items
+        if item.get("reason")
+        == OwnerAgentAssessment.Reason.PRIVATE_EVENT_COMMUNICATION_IN_PROGRESS
+    ]
+    lines = []
+    for item in communication_items:
+        review = item.get("communication_review") or {}
+        name = _clean_summary(item.get("user_name")) or "A private-event caller"
+        summary = _clean_summary(review.get("summary"))
+        lines.append(f"{name}: {summary}" if summary else f"{name} has communication already in progress in GHL.")
+
     grouped: dict[str, int] = {}
     for item in context_items:
+        if item in communication_items:
+            continue
         grouped[item["reason"]] = grouped.get(item["reason"], 0) + 1
 
-    lines = []
     for reason, count in grouped.items():
         if reason == "silent_call":
             lines.append(
@@ -178,6 +196,11 @@ def _attention_line(item: dict[str, Any]) -> str:
             summary = f"{name} {phone_number} — {summary}"
         else:
             summary = f"{phone_number} — {summary}"
+    review = item.get("communication_review") or {}
+    if review and review.get("status") != "communication_in_progress":
+        review_summary = _clean_summary(review.get("summary"))
+        if review_summary:
+            summary = f"{summary} ({review_summary})"
     return summary
 
 
@@ -288,6 +311,7 @@ def build_digest_preview(
     evaluation_time: datetime | None = None,
     calls_qs: QuerySet | None = None,
     analysis_by_call_id: dict[int, Any] | None = None,
+    communication_review_by_call_id: dict[int, dict[str, Any]] | None = None,
 ) -> DigestPreview:
     """Build a digest preview without saving or sending anything."""
 
@@ -338,11 +362,15 @@ def build_digest_preview(
             analysis=analysis,
         )
 
+        communication_review = (communication_review_by_call_id or {}).get(call.id)
+        result = apply_communication_review(result, communication_review)
+
         assessment_item = _item(
             call,
             result,
             include_phone=result.status == "needs_attention",
             analysis=analysis,
+            communication_review=communication_review,
         )
         call_assessments.append(assessment_item)
 

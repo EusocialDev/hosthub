@@ -242,6 +242,13 @@ def get_contact_communication(
                 "date_added": message.get("dateAdded") or "",
                 "body": message.get("body") or "",
                 "status": message.get("status") or "",
+                "user_id": str(message.get("userId") or message.get("user_id") or ""),
+                "user_name": (
+                    message.get("userName")
+                    or message.get("user_name")
+                    or ""
+                ),
+                "source": message.get("source") or "",
                 "thread_id": (
                     ((message.get("meta") or {}).get("email") or {}).get("threadId")
                     or ""

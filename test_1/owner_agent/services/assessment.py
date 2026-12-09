@@ -567,6 +567,45 @@ def save_assessment(call: Any, result: AssessmentResult) -> Any:
     return assessment
 
 
+def apply_communication_review(
+    result: AssessmentResult,
+    communication_review: dict[str, Any] | None = None,
+) -> AssessmentResult:
+    """Apply the GHL private-event review without changing HostHub state."""
+    if not communication_review or result.status == OwnerAgentAssessment.Status.HANDLED:
+        return result
+
+    communication_status = communication_review.get("status")
+    if communication_status == "communication_in_progress":
+        return AssessmentResult(
+            status=OwnerAgentAssessment.Status.CONTEXT_ONLY,
+            reason=OwnerAgentAssessment.Reason.PRIVATE_EVENT_COMMUNICATION_IN_PROGRESS,
+            explanation=communication_review.get("summary")
+            or "Human communication is already in progress in GHL.",
+            evaluated_for_date=result.evaluated_for_date,
+            basis={
+                **result.basis,
+                "ghl_communication": communication_review,
+            },
+        )
+
+    return AssessmentResult(
+        status=OwnerAgentAssessment.Status.NEEDS_ATTENTION,
+        reason=OwnerAgentAssessment.Reason.PRIVATE_EVENT_OWNER_ATTENTION,
+        explanation=communication_review.get("summary")
+        or "No human GHL communication was found; owner attention is needed.",
+        evaluated_for_date=result.evaluated_for_date,
+        basis={
+            **result.basis,
+            "ghl_communication": communication_review,
+        },
+    )
+
+
 def assess_and_save_call(call: Any, **kwargs: Any) -> Any:
-    result = assess_call(call, **kwargs)
+    communication_review = kwargs.pop("communication_review", None)
+    result = apply_communication_review(
+        assess_call(call, **kwargs),
+        communication_review=communication_review,
+    )
     return save_assessment(call, result)

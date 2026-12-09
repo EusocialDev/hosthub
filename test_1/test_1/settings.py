@@ -285,3 +285,10 @@ GHL_API_BASE_URL = env(
 GHL_API_KEY = env("GHL_API_KEY", default="")
 GHL_API_VERSION = "v3"
 GHL_API_TIMEOUT_SECONDS = env.int("GHL_API_TIMEOUT_SECONDS", default=10)
+# Optional comma-separated phrases from the standard automated private-event
+# message. Outbound messages matching these phrases are excluded as human
+# communication during daily-digest review.
+GHL_PRIVATE_EVENT_AUTOMATED_MESSAGE_MARKERS = env(
+    "GHL_PRIVATE_EVENT_AUTOMATED_MESSAGE_MARKERS",
+    default="",
+)

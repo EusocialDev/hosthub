@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from testendpoint.models import Account, Call
 
 from owner_agent.services.digest_preview import build_digest_preview
+from owner_agent.services.ghl_digest_review import review_private_event_calls
 from owner_agent.services.openai_analysis import OpenAIAnalysisError, analyze_call
 from owner_agent.services.digest_rewrite import DigestRewriteError, rewrite_digest_message
 
@@ -69,6 +70,15 @@ class Command(BaseCommand):
             report_date=report_date,
             timezone_name=options.get("timezone_name"),
         )
+        communication_reviews = review_private_event_calls(preview)
+        if communication_reviews:
+            preview = build_digest_preview(
+                account,
+                report_date=preview.report_date,
+                timezone_name=preview.timezone_name,
+                evaluation_time=preview.evaluation_time,
+                communication_review_by_call_id=communication_reviews,
+            )
 
         enhanced_preview = None
         comparisons = []
@@ -103,6 +113,7 @@ class Command(BaseCommand):
                 timezone_name=preview.timezone_name,
                 evaluation_time=preview.evaluation_time,
                 analysis_by_call_id=analysis_by_call_id,
+                communication_review_by_call_id=communication_reviews,
             )
             try:
                 enhanced_preview = replace(

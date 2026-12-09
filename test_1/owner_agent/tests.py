@@ -7,7 +7,7 @@ from django.test import override_settings
 from django.test import SimpleTestCase
 
 from .models import OwnerAgentAssessment
-from .services.assessment import assess_call
+from .services.assessment import apply_communication_review, assess_call
 from .services.digest_preview import _compose_message
 from .services.ghl_owner_sms import (
     GHLOwnerSMSDeliveryError,
@@ -25,6 +25,11 @@ from .services.owner_inbox import _extract_fields, valid_inbound_token
 from .services.digest_context import context_call_matches, search_digest_calls
 from .services.owner_conversation import answer_owner_message, chunk_transcript
 from .services.digest_rewrite import rewrite_digest_message
+from .services.ghl_digest_review import (
+    AUTOMATIC_ONLY,
+    COMMUNICATION_IN_PROGRESS,
+    review_private_event_communication,
+)
 from .services.openai_analysis import normalize_analysis_output
 from .services.sms_chunking import split_sms_body
 
@@ -262,6 +267,33 @@ class OwnerAgentAssessmentTests(SimpleTestCase):
         self.assertEqual(result.status, OwnerAgentAssessment.Status.CONTEXT_ONLY)
         self.assertEqual(result.reason, OwnerAgentAssessment.Reason.SILENT_CALL)
 
+    def test_private_event_without_human_communication_needs_owner_attention(self):
+        call = self.make_call(display_category="private_events")
+        base_result = assess_call(call, evaluation_time=self.evaluation_time)
+
+        result = apply_communication_review(
+            base_result,
+            {"status": "automatic_only", "summary": "Only the standard automated GHL communication was found."},
+        )
+
+        self.assertEqual(result.status, OwnerAgentAssessment.Status.NEEDS_ATTENTION)
+        self.assertEqual(result.reason, OwnerAgentAssessment.Reason.PRIVATE_EVENT_OWNER_ATTENTION)
+
+    def test_private_event_with_human_communication_is_context_only(self):
+        call = self.make_call(display_category="private_events")
+        base_result = assess_call(call, evaluation_time=self.evaluation_time)
+
+        result = apply_communication_review(
+            base_result,
+            {"status": "communication_in_progress", "summary": "Events Manager sent an email."},
+        )
+
+        self.assertEqual(result.status, OwnerAgentAssessment.Status.CONTEXT_ONLY)
+        self.assertEqual(
+            result.reason,
+            OwnerAgentAssessment.Reason.PRIVATE_EVENT_COMMUNICATION_IN_PROGRESS,
+        )
+
     def test_callback_request_needs_attention_without_reservation_date(self):
         call = self.make_call(
             display_category="leave_message",
@@ -301,6 +333,30 @@ class OwnerAgentAssessmentTests(SimpleTestCase):
         )
         self.assertIn("For context, the other 2 unhandled calls:", message)
         self.assertIn("2 unhandled calls contained no meaningful customer conversation.", message)
+
+    def test_digest_message_explains_private_event_communication_context(self):
+        message = _compose_message(
+            total_calls=1,
+            handled_calls=0,
+            unhandled_calls=1,
+            attention_items=[],
+            context_items=[
+                {
+                    "user_name": "Mary Lou",
+                    "reason": OwnerAgentAssessment.Reason.PRIVATE_EVENT_COMMUNICATION_IN_PROGRESS,
+                    "communication_review": {
+                        "summary": (
+                            "Communication is already in progress in GHL; the HostHub call "
+                            "remains unhandled. Events Manager sent an email on Dec 8."
+                        ),
+                    },
+                }
+            ],
+        )
+
+        self.assertIn("Communication is already in progress in GHL", message)
+        self.assertIn("Events Manager sent an email", message)
+        self.assertIn("For context", message)
 
     def test_digest_message_separates_multiple_locations(self):
         message = _compose_message(
@@ -449,6 +505,73 @@ class OwnerAgentAssessmentTests(SimpleTestCase):
 
         self.assertEqual(len(result.intent), 80)
         self.assertEqual(len(result.workflow), 80)
+
+
+class GHLDigestReviewTests(SimpleTestCase):
+    def make_call(self):
+        return SimpleNamespace(
+            from_number="+17347527463",
+            created_at=datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo("UTC")),
+            location=SimpleNamespace(
+                ghl_location_id="location-1",
+                ghl_api_token_env_var="GHL_SAPORI_TOKEN",
+            ),
+        )
+
+    @patch("owner_agent.services.ghl_digest_review.get_contact_communication")
+    def test_human_staff_message_marks_communication_in_progress(self, get_communication):
+        get_communication.return_value = {
+            "contact": {"id": "contact-1", "name": "Mary Lou"},
+            "messages": [
+                {
+                    "id": "automatic-1",
+                    "message_type": "TYPE_SMS",
+                    "direction": "outbound",
+                    "date_added": "2026-12-08T12:01:00Z",
+                    "body": "Thank you for contacting us about a private event.",
+                    "user_id": "",
+                    "user_name": "",
+                },
+                {
+                    "id": "human-1",
+                    "message_type": "TYPE_EMAIL",
+                    "direction": "outbound",
+                    "date_added": "2026-12-08T13:00:00Z",
+                    "body": "Hi Mary, I am reviewing the details with our events team.",
+                    "user_id": "staff-1",
+                    "user_name": "Events Manager",
+                },
+            ],
+        }
+
+        result = review_private_event_communication(self.make_call())
+
+        self.assertEqual(result["status"], COMMUNICATION_IN_PROGRESS)
+        self.assertIn("Events Manager", result["summary"])
+        self.assertEqual(result["evidence_message_id"], "human-1")
+        self.assertEqual(result["automatic_message_count"], 1)
+
+    @patch("owner_agent.services.ghl_digest_review.get_contact_communication")
+    def test_automatic_message_does_not_count_as_human_communication(self, get_communication):
+        get_communication.return_value = {
+            "contact": {"id": "contact-1", "name": "Mary Lou"},
+            "messages": [
+                {
+                    "id": "automatic-1",
+                    "message_type": "TYPE_SMS",
+                    "direction": "outbound",
+                    "date_added": "2026-12-08T12:01:00Z",
+                    "body": "Thank you for contacting us about a private event.",
+                    "user_id": "",
+                    "user_name": "",
+                },
+            ],
+        }
+
+        result = review_private_event_communication(self.make_call())
+
+        self.assertEqual(result["status"], AUTOMATIC_ONLY)
+        self.assertEqual(result["human_message_count"], 0)
 
 
 class GHLOwnerSMSTests(SimpleTestCase):

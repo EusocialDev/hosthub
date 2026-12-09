@@ -74,6 +74,7 @@ def _item_call_context(item: Any) -> dict[str, Any]:
             or ("needs_attention" if item.section == "attention" else "context_only")
         ),
         "assessment_explanation": (item.source_snapshot or {}).get("explanation", ""),
+        "communication_review": (item.source_snapshot or {}).get("communication_review", {}),
         "host_status": call.host_status,
         "handled_at": _iso(call.handled_at),
         "transcript_available": bool(_transcript_text(call)),

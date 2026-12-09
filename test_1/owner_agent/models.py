@@ -123,6 +123,14 @@ class OwnerAgentAssessment(models.Model):
             "Carryout details were shared with the kitchen",
         )
         INCOMPLETE_CARRYOUT = "incomplete_carryout", "Carryout was not completed"
+        PRIVATE_EVENT_COMMUNICATION_IN_PROGRESS = (
+            "private_event_communication_in_progress",
+            "Private-event communication is in progress",
+        )
+        PRIVATE_EVENT_OWNER_ATTENTION = (
+            "private_event_owner_attention",
+            "Private event needs owner attention",
+        )
         INSUFFICIENT_INFORMATION = "insufficient_information", "Insufficient information"
 
     call = models.OneToOneField(

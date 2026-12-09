@@ -27,6 +27,7 @@ from .ghl_owner_sms import (
 )
 from .openai_analysis import OpenAIAnalysisError, analyze_call, save_analysis
 from .digest_rewrite import DigestRewriteError, rewrite_digest_message
+from .ghl_digest_review import review_private_event_calls
 from .sms_chunking import split_sms_body
 
 
@@ -41,6 +42,16 @@ class DigestDeliveryResult:
     sent: bool
     dry_run: bool
     preview: DigestPreview
+
+
+def _communication_reviews_from_preview(
+    preview: DigestPreview,
+) -> dict[int, dict[str, Any]]:
+    return {
+        item["call_id"]: item["communication_review"]
+        for item in preview.call_assessments
+        if item.get("communication_review")
+    }
 
 
 def _timezone(name: str) -> ZoneInfo:
@@ -93,6 +104,7 @@ def _save_assessments(
     preview: DigestPreview,
     *,
     analysis_by_call_id: dict[int, Any],
+    communication_review_by_call_id: dict[int, dict[str, Any]] | None = None,
 ) -> None:
     call_ids = [item["call_id"] for item in preview.call_assessments]
     calls = Call.objects.filter(id__in=call_ids).select_related("location")
@@ -104,6 +116,7 @@ def _save_assessments(
             evaluated_for_date=preview.evaluation_time.date(),
             timezone_name=preview.timezone_name,
             analysis=analysis,
+            communication_review=(communication_review_by_call_id or {}).get(call.id),
         )
 
 
@@ -113,6 +126,7 @@ def _snapshot_digest(
     preview: DigestPreview,
     *,
     analysis_by_call_id: dict[int, Any],
+    communication_review_by_call_id: dict[int, dict[str, Any]] | None = None,
 ) -> OwnerAgentDigest:
     scheduled_time = scheduled_for(settings, preview.report_date)
     with transaction.atomic():
@@ -160,7 +174,11 @@ def _snapshot_digest(
                 source_snapshot=item,
             )
 
-        _save_assessments(preview, analysis_by_call_id=analysis_by_call_id)
+        _save_assessments(
+            preview,
+            analysis_by_call_id=analysis_by_call_id,
+            communication_review_by_call_id=communication_review_by_call_id,
+        )
         return digest
 
 
@@ -180,20 +198,30 @@ def build_delivery_preview(
         timezone_name=settings.timezone_name,
         evaluation_time=scheduled_time,
     )
+
+    communication_reviews = review_private_event_calls(baseline)
+    communication_preview = build_digest_preview(
+        account,
+        report_date=baseline.report_date,
+        timezone_name=baseline.timezone_name,
+        evaluation_time=baseline.evaluation_time,
+        communication_review_by_call_id=communication_reviews,
+    )
     if not use_openai:
-        return baseline, {}
+        return communication_preview, {}
 
     analysis_by_call_id = _openai_analysis_by_call(
-        baseline,
+        communication_preview,
         max_calls=max_openai_calls,
         persist=persist_analysis,
     )
     enhanced = build_digest_preview(
         account,
-        report_date=report_date,
-        timezone_name=settings.timezone_name,
-        evaluation_time=scheduled_time,
+        report_date=communication_preview.report_date,
+        timezone_name=communication_preview.timezone_name,
+        evaluation_time=communication_preview.evaluation_time,
         analysis_by_call_id=analysis_by_call_id,
+        communication_review_by_call_id=communication_reviews,
     )
     try:
         rewritten_message = rewrite_digest_message(enhanced)
@@ -227,6 +255,7 @@ def deliver_owner_digest(
         max_openai_calls=max_openai_calls,
         persist_analysis=not dry_run,
     )
+    communication_reviews = _communication_reviews_from_preview(preview)
 
     if dry_run:
         return DigestDeliveryResult(
@@ -242,6 +271,7 @@ def deliver_owner_digest(
         settings,
         preview,
         analysis_by_call_id=analysis_by_call_id,
+        communication_review_by_call_id=communication_reviews,
     )
     if digest.status == OwnerAgentDigest.Status.SENT:
         return DigestDeliveryResult(

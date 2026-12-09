@@ -43,6 +43,9 @@ Rules:
   name, and phone number supplied in the source facts.
 - Keep attention items in their assigned location and do not move context-only
   calls into attention.
+- Preserve private-event context items that say communication is already in
+  progress in GHL. Explain that the HostHub call remains unhandled, but a
+  human team member is already communicating about it.
 - Use the supplied transcript as the primary evidence for what happened. Use
   the existing summary only as a fallback when no transcript is available.
 - Correct grammar, remove repetitive robotic wording, and make each item read
@@ -116,6 +119,7 @@ def _call_evidence(preview: DigestPreview) -> dict[str, Any]:
                         "display_category": item.get("display_category") or "",
                         "assessment_reason": item.get("reason") or "",
                         "assessment_explanation": item.get("explanation") or "",
+                        "communication_review": item.get("communication_review") or {},
                         "existing_summary": item.get("summary") or "",
                         "transcript": transcript,
                     }
