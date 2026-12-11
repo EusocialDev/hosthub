@@ -1012,10 +1012,18 @@ function normalizeRetellTranscriptEvent(event) {
 
   return raw
     .filter((item) => item && typeof item === "object")
+    // Retell sends tool calls, node transitions, DTMF, and SMS items in the
+    // same transcript array as spoken turns. The live chat view should only
+    // render caller/agent speech; tool activity can get its own UI later.
+    .filter((item) => {
+      const roleValue = String(item.role || item.speaker || "").toLowerCase();
+      return ["agent", "assistant", "ai", "user", "caller"].includes(roleValue);
+    })
     .map((item, index) => {
       const roleValue = String(item.role || item.speaker || "user").toLowerCase();
       const role = ["agent", "assistant", "ai"].includes(roleValue) ? "agent" : "user";
       const text = item.text || item.content || item.transcript || "";
+      if (typeof text !== "string") return null;
       let sequence = Number(item.sequence || item.turn_index || item.index);
       if (!Number.isFinite(sequence) || sequence < 1) {
         if (snapshot) sequence = index + 1;
@@ -1025,6 +1033,7 @@ function normalizeRetellTranscriptEvent(event) {
       RETELL_LAST_SEQUENCE = Math.max(RETELL_LAST_SEQUENCE, sequence);
       return { sequence, role, text: String(text).trim() };
     })
+    .filter(Boolean)
     .filter((turn) => turn.text);
 }
 

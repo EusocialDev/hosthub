@@ -81,15 +81,16 @@ def get_transcript_turns(request, call_id:str):
           .order_by("sequence", "id")[:limit]
           )
 
-    turns = [
-        {
-            "sequence": t.sequence,
-            "role": t.role,
-            "text": t.text,
-            "created_at": t.created_at.isoformat() if t.created_at else None,
-        }
-        for t in qs
-    ]
+    turns = []
+    for turn in qs:
+        if call_session.provider == CallSession.Provider.RETELL and _is_structured_retell_event(turn.text):
+            continue
+        turns.append({
+            "sequence": turn.sequence,
+            "role": turn.role,
+            "text": turn.text,
+            "created_at": turn.created_at.isoformat() if turn.created_at else None,
+        })
 
     return JsonResponse({"ok":True, "call_id":call_id, "turns": turns})
 
@@ -139,7 +140,9 @@ def _retell_turns_from_payload(payload):
         text = item.get("text") or item.get("content") or item.get("transcript")
         if not isinstance(text, str) or not text.strip():
             continue
-        raw_role = str(item.get("role") or item.get("speaker") or "user").lower()
+        raw_role = str(item.get("role") or item.get("speaker") or "").lower()
+        if raw_role not in {"agent", "assistant", "ai", "user", "caller"}:
+            continue
         role = TranscriptTurn.Role.AGENT if raw_role in {"agent", "assistant", "ai"} else TranscriptTurn.Role.USER
         sequence = item.get("sequence")
         try:
@@ -148,6 +151,23 @@ def _retell_turns_from_payload(payload):
             sequence = index + 1
         normalized.append({"sequence": max(1, sequence), "role": role, "text": text.strip()})
     return normalized
+
+
+def _is_structured_retell_event(text):
+    """Identify tool payloads already saved by older monitor code."""
+    if not isinstance(text, str) or not text.lstrip().startswith(("{", "[")):
+        return False
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(value, dict):
+        return False
+    return bool(
+        {"hours", "reason_code", "source", "override_name"}.intersection(value)
+        or value.get("tool_call")
+        or value.get("node_transition")
+    )
 
 
 @require_POST
