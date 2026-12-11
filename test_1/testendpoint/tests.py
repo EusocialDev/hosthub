@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.test import override_settings
@@ -415,6 +416,54 @@ class RetellWebhookTests(TestCase):
         self.assertEqual(session.provider_call_id, "retell-live-1")
         self.assertEqual(session.to_number, "+19478135161")
         self.assertEqual(session.status, CallSession.Status.ACTIVE)
+
+    @override_settings(
+        RETELL_WEBHOOK_TOKEN="retell-test-token",
+        RETELL_API_KEY="",
+    )
+    @patch("testendpoint.services.caller_identity.lookup_contact_by_phone")
+    def test_retell_completed_call_uses_ghl_name_when_user_name_missing(self, lookup):
+        self.location.ghl_location_id = "ghl-one-sixty"
+        self.location.ghl_api_token_env_var = "GHL_ONE_SIXTY_TOKEN"
+        self.location.save(update_fields=["ghl_location_id", "ghl_api_token_env_var"])
+        lookup.return_value = [{
+            "id": "ghl-contact-1",
+            "firstName": "GHL",
+            "lastName": "Guest",
+        }]
+
+        response = self.client.post(
+            "/test/webhooks/retell/calls/retell-test-token/",
+            data=json.dumps({
+                "event": "call_analyzed",
+                "call": {
+                    "call_id": "retell-ghl-name-1",
+                    "from_number": "+17347527463",
+                    "to_number": "+19478135161",
+                    "start_timestamp": 1790988771000,
+                    "end_timestamp": 1790988801000,
+                    "call_status": "ended",
+                    "transcript": "agent: Hello. user: I need help.",
+                    "transcript_object": [
+                        {"role": "agent", "content": "Hello."},
+                        {"role": "user", "content": "I need help."},
+                    ],
+                    "call_analysis": {
+                        "call_summary": "The caller needed help.",
+                        "custom_analysis_data": {"hosthub_category": "other"},
+                    },
+                    "collected_dynamic_variables": {},
+                    "retell_llm_dynamic_variables": {},
+                },
+                "args": {},
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        call = Call.objects.get(bland_call_id="retell_retell-ghl-name-1")
+        self.assertEqual(call.user_name, "GHL Guest")
+        self.assertEqual(call.variables["user_name"], "GHL Guest")
 
 
 class RetellInboundWebhookTests(TestCase):

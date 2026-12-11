@@ -29,6 +29,7 @@ from testendpoint.services.retell_adapter import (
     verify_retell_signature,
 )
 from testendpoint.services.retell_live import ingest_retell_live_event
+from testendpoint.services.caller_identity import clean_caller_name
 from testendpoint.utils.time_parsing import parse_natural_time
 from django.views.decorators.cache import never_cache
 from django.http import Http404
@@ -190,8 +191,16 @@ def retell_calls_webhook(request, token: str):
         # Close the live session before writing the completed HostHub call.
         # This is intentionally best-effort: the completed-call dashboard
         # path remains independent if an older Retell payload lacks a session.
-        ingest_retell_live_event(payload)
+        live_session = ingest_retell_live_event(payload)
         bland_shape = normalize_retell_to_bland(payload)
+        # Retell's extracted name wins. When it is absent, carry the
+        # GHL-resolved live-session name into the completed HostHub record so
+        # the historical dashboard card does not fall back to Unknown.
+        if live_session and live_session.caller_name:
+            variables = dict(bland_shape.get("variables") or {})
+            if not clean_caller_name(variables.get("user_name")):
+                variables["user_name"] = live_session.caller_name
+                bland_shape["variables"] = variables
         call_obj = upsert_call_from_bland_json(bland_shape)
         if call_obj:
             try:
