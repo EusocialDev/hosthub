@@ -15,6 +15,7 @@ from .models import (
     Location,
     PhoneNumber,
     RetellPhoneConfiguration,
+    CallSession,
 )
 from .services.reports import build_daily_call_report
 from .services.reservation import classify_reservation_action
@@ -367,7 +368,7 @@ class RetellWebhookTests(TestCase):
         RETELL_WEBHOOK_TOKEN="retell-test-token",
         RETELL_API_KEY="",
     )
-    def test_retell_call_ended_is_ignored(self):
+    def test_retell_call_ended_without_registered_phone_is_not_tracked(self):
         response = self.client.post(
             "/test/webhooks/retell/calls/retell-test-token/",
             data=json.dumps(
@@ -380,10 +381,40 @@ class RetellWebhookTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["ignored_event"], "call_ended")
+        self.assertEqual(response.json()["event"], "call_ended")
+        self.assertFalse(response.json()["tracked"])
         self.assertFalse(
             Call.objects.filter(bland_call_id="retell_retell-ended-only").exists()
         )
+
+    @override_settings(
+        RETELL_WEBHOOK_TOKEN="retell-test-token",
+        RETELL_API_KEY="",
+    )
+    def test_retell_call_started_creates_tenant_scoped_live_session(self):
+        response = self.client.post(
+            "/test/webhooks/retell/calls/retell-test-token/",
+            data=json.dumps(
+                {
+                    "event": "call_started",
+                    "call": {
+                        "call_id": "retell-live-1",
+                        "from_number": "+17347527463",
+                        "to_number": "+19478135161",
+                        "start_timestamp": 1790988771000,
+                    },
+                }
+            ),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["tracked"])
+        session = CallSession.objects.get(call_id="retell_retell-live-1")
+        self.assertEqual(session.provider, CallSession.Provider.RETELL)
+        self.assertEqual(session.provider_call_id, "retell-live-1")
+        self.assertEqual(session.to_number, "+19478135161")
+        self.assertEqual(session.status, CallSession.Status.ACTIVE)
 
 
 class RetellInboundWebhookTests(TestCase):

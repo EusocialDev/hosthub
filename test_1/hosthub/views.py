@@ -15,6 +15,7 @@ import requests
 import re
 
 from testendpoint.services.access import get_visible_calls_queryset
+from testendpoint.services.retell_live import ingest_retell_live_event
 
 # ---- API Helper ----
 def get_api_headers():
@@ -204,6 +205,7 @@ def hosthub_view(request):
         "has_multiple_locations": has_multiple_locations,
         "CARRYOUT_DASHBOARD_SLUG": settings.CARRYOUT_DASHBOARD_SLUG,
         "HOSTHUB_SSE_TOKEN": settings.HOSTHUB_SSE_TOKEN,
+        "RETELL_PUBLIC_KEY": getattr(settings, "RETELL_PUBLIC_KEY", ""),
         "show_manager_button": show_manager_button,
         "phone_search": phone_search,
         "location_slug": location_slug
@@ -354,7 +356,12 @@ def new_calls_for_pill(request):
 @login_required
 def bland_live_calls(request):
     """
-    Lightweight endpoint for showing list of live calls from Bland and populating CallSession phone number
+    Provider-neutral live call list for HostHub.
+
+    The legacy URL is kept for compatibility with existing clients, but the
+    response now includes both Bland and Retell sessions. Retell sessions are
+    created by the Retell call_started webhook and remain tenant-filtered by
+    their registered destination phone number.
     """
 
     url = "https://api.bland.ai/v1/calls/active"
@@ -371,37 +378,29 @@ def bland_live_calls(request):
     
     allowed_locations_ids = access.locations.filter(is_active=True).values_list("id", flat=True)
 
-    allowed_numbers = set(
-        PhoneNumber.objects.filter(
+    allowed_numbers = {
+        _normalize_phone_number(number)
+        for number in PhoneNumber.objects.filter(
             account=access.account,
             location_id__in=allowed_locations_ids,
             is_active=True,
         ).values_list("number", flat=True)
-    )
+    }
 
-
-    try:
-        response = requests.get(url, headers=headers)
-    except  requests.RequestException as e:
-        return JsonResponse({
-            "ok":False,
-            "error":str(e),
-            "count":0,
-            "calls":[]
-        }, status=502)
-    
-    if response.status_code != 200:
-        return JsonResponse({
-            "ok":False,
-            "error":f"Bland api returned status {response.status_code}",
-            "count":0,
-            "calls": []
-        }, status=response.status_code)
-    
-    payload = response.json() or {}
-    data = payload.get("data") or []
 
     calls = []
+    bland_error = None
+    try:
+        response = requests.get(url, headers=headers, timeout=8)
+        if response.status_code != 200:
+            bland_error = f"Bland api returned status {response.status_code}"
+            data = []
+        else:
+            payload = response.json() or {}
+            data = payload.get("data") or []
+    except requests.RequestException as e:
+        bland_error = str(e)
+        data = []
 
     for c in data:
         call_id = c.get("call_id")
@@ -418,6 +417,8 @@ def bland_live_calls(request):
         CallSession.objects.update_or_create(
             call_id=call_id,
             defaults={
+                "provider": CallSession.Provider.BLAND,
+                "provider_call_id": call_id,
                 "to_number": normalized_to,
                 "from_number": normalized_from,
                 "status": status_value if status_value in CallSession.Status.values else CallSession.Status.ACTIVE,
@@ -428,13 +429,45 @@ def bland_live_calls(request):
 
         calls.append({
             "call_id":c.get("call_id"),
+            "provider": "bland",
+            "provider_call_id": c.get("call_id"),
             "from":c.get("from"),
             "to":normalized_to,
             "started_at":c.get("started_at"),
             "status":c.get("status"),
         })
 
-    return JsonResponse({"ok":True, "count":len(calls), "calls":calls}, status=200)
+    # Retell does not need an API list call for this first milestone. Its
+    # call_started/call_ended webhooks maintain the active-session table.
+    # Expire stale sessions defensively so a missed call_ended event cannot
+    # leave a call visible forever.
+    stale_before = timezone.now() - timezone.timedelta(minutes=10)
+    retell_sessions = (
+        CallSession.objects.filter(
+            provider=CallSession.Provider.RETELL,
+            status=CallSession.Status.ACTIVE,
+            last_event_at__gte=stale_before,
+        )
+        .order_by("-started_at", "-updated_at")
+    )
+    for session in retell_sessions:
+        normalized_to = _normalize_phone_number(session.to_number)
+        if not normalized_to or normalized_to not in allowed_numbers:
+            continue
+        calls.append({
+            "call_id": session.call_id,
+            "provider": "retell",
+            "provider_call_id": session.provider_call_id or session.call_id.removeprefix("retell_"),
+            "from": session.from_number,
+            "to": normalized_to,
+            "started_at": session.started_at.isoformat() if session.started_at else None,
+            "status": "active",
+        })
+
+    response_payload = {"ok": True, "count": len(calls), "calls": calls}
+    if bland_error:
+        response_payload["warnings"] = [f"Bland live calls unavailable: {bland_error}"]
+    return JsonResponse(response_payload, status=200)
 
 @csrf_exempt
 def bland_transfer_call(request):

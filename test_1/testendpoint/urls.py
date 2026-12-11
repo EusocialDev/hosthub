@@ -23,6 +23,7 @@ urlpatterns = [
     path("logout/", views.worker_logout_view, name='logout'),
     path("account-logout/", views.account_logout_view, name="account_logout"),
     path("api/calls/<str:call_id>/live-transcript/", views.live_transcript_view, name='live_transcript'),
+    path("api/calls/<str:call_id>/live-transcript/save/", views_live.save_live_transcript, name="save_live_transcript"),
     path("api/calls/live-data/", views.live_calls_data_view, name='live_calls_data'),
 
     path('webhooks/bland/calls/<str:token>/', views.bland_calls_webhook, name='bland_calls_webhook'),

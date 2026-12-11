@@ -223,6 +223,10 @@ BLAND_WEBHOOK_TOKEN = os.environ.get("BLAND_WEBHOOK_TOKEN", "")
 # verification; the token provides an additional URL-level guard.
 RETELL_API_KEY = os.environ.get("RETELL_API_KEY", "")
 RETELL_WEBHOOK_TOKEN = os.environ.get("RETELL_WEBHOOK_TOKEN", "")
+# Public browser key used only by Retell's monitor Web SDK. Never use the
+# private RETELL_API_KEY here; the public key should be restricted to the
+# HostHub production/staging domains in Retell.
+RETELL_PUBLIC_KEY = os.environ.get("RETELL_PUBLIC_KEY", "")
 
 BLAND_ORG_ID = os.environ.get("BLAND_ORG_ID", "")
 

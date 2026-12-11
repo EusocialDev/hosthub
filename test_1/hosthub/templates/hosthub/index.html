@@ -6,7 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Host Space</title>
-    <link rel="stylesheet" href="{% static 'hosthub/css/styles.css' %}?v=12">
+    <link rel="stylesheet" href="{% static 'hosthub/css/styles.css' %}?v=13">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
     <meta name="csrf-token" content="{{ csrf_token }}">
@@ -24,9 +24,13 @@
 
         <div class="modal fade" id="exampleModalCenter" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content">
+            <div class="modal-content live-calls-modal">
                 <div class="modal-header">
-                <h5 class="modal-title">Live calls</h5>
+                <div>
+                  <div class="live-modal-kicker"><span class="live-pulse-dot"></span> HostHub monitoring</div>
+                  <h5 class="modal-title">Live calls</h5>
+                  <p class="live-modal-subtitle">Select a call to follow the conversation in real time.</p>
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
@@ -603,12 +607,23 @@
     activeCategory: "{{ active_category|default:''|escapejs }}",
     activeHostStatus: "{{ active_host_status|default:'needs_action'|escapejs }}",
     csrfToken: "{{ csrf_token }}",
-    sseToken: "{{ HOSTHUB_SSE_TOKEN|default:''|escapejs }}"
+    sseToken: "{{ HOSTHUB_SSE_TOKEN|default:''|escapejs }}",
+    retellPublicKey: "{{ RETELL_PUBLIC_KEY|default:''|escapejs }}"
     };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="{% static 'hosthub/js/hosthub-legacy.js' %}?v=2.3"></script>
-  <script src="{% static 'hosthub/js/hosthub-mobile.js' %}?v=2.3"></script>
+  <script type="module">
+    try {
+      const { RetellClient } = await import("https://cdn.jsdelivr.net/npm/retell-client-js-sdk/+esm");
+      window.RetellClient = RetellClient;
+      window.dispatchEvent(new Event("retell-sdk-ready"));
+    } catch (error) {
+      console.error("Retell monitor SDK failed to load", error);
+      window.dispatchEvent(new Event("retell-sdk-error"));
+    }
+  </script>
+  <script src="{% static 'hosthub/js/hosthub-legacy.js' %}?v=2.4"></script>
+  <script src="{% static 'hosthub/js/hosthub-mobile.js' %}?v=2.4"></script>
       
 </body>
 </html>

@@ -28,6 +28,7 @@ from testendpoint.services.retell_adapter import (
     normalize_retell_to_bland,
     verify_retell_signature,
 )
+from testendpoint.services.retell_live import ingest_retell_live_event
 from testendpoint.utils.time_parsing import parse_natural_time
 from django.views.decorators.cache import never_cache
 from django.http import Http404
@@ -163,10 +164,33 @@ def retell_calls_webhook(request, token: str):
         )
 
     event = payload.get("event") if isinstance(payload, dict) else None
+    if event in {"call_started", "call_ended"}:
+        try:
+            session = ingest_retell_live_event(payload)
+        except ValueError as exc:
+            return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return JsonResponse({"ok": False, "error": str(exc)}, status=500)
+
+        return JsonResponse(
+            {
+                "ok": True,
+                "event": event,
+                "call_id": session.call_id if session else None,
+                "provider": "retell",
+                "tracked": bool(session),
+            },
+            status=200,
+        )
+
     if event != "call_analyzed":
         return JsonResponse({"ok": True, "ignored_event": event}, status=200)
 
     try:
+        # Close the live session before writing the completed HostHub call.
+        # This is intentionally best-effort: the completed-call dashboard
+        # path remains independent if an older Retell payload lacks a session.
+        ingest_retell_live_event(payload)
         bland_shape = normalize_retell_to_bland(payload)
         call_obj = upsert_call_from_bland_json(bland_shape)
         if call_obj:

@@ -206,6 +206,10 @@ class Call(models.Model):
         return f"Call from {self.user_name} phone number: {self.from_number} about: ({self.display_category})"
 
 class CallSession(models.Model):
+    class Provider(models.TextChoices):
+        BLAND = "bland", "Bland"
+        RETELL = "retell", "Retell"
+
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         ACTIVE = "active", "Active"
@@ -215,6 +219,19 @@ class CallSession(models.Model):
         ABANDONED = "abandoned", "Abandoned"
 
     call_id = models.CharField(max_length=250, unique=True)
+    provider = models.CharField(
+        max_length=20,
+        choices=Provider.choices,
+        default=Provider.BLAND,
+        db_index=True,
+    )
+    provider_call_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text="The call identifier used by the provider (for example, Retell's call_id).",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

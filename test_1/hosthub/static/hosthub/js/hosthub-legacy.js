@@ -846,11 +846,15 @@ function pollNewCalls() {
 }
 
 // ======= Live Calls ========
-const LIVE_CALLS_ENDPOINT = "/api/bland/live-calls/";
+const LIVE_CALLS_ENDPOINT = "/api/live-calls/";
 let LAST_LIVE_CALLS = [];
 let ACTIVE_TRANSCRIPT_CALL = null;
 let ACTIVE_TRANSCRIPT_PANEL = null;
 let LIVE_TRANSCRIPT_ES = null;
+let ACTIVE_RETELL_MONITOR = null;
+let RETELL_CLIENT = null;
+let RETELL_LAST_ROLE = null;
+let RETELL_LAST_SEQUENCE = 0;
 
 function getLiveCallPanels() {
   return [
@@ -887,33 +891,44 @@ function setLiveCallButtonsState(hasLive) {
 
 function getLiveCallsPanelHTML(calls) {
   if (!calls || calls.length === 0) {
-    return `<div class="live-calls-empty">No live calls at the moment.</div>`;
+    return `
+      <div class="live-calls-empty polished-empty-state">
+        <div class="empty-state-icon"><i class="ti ti-phone-off"></i></div>
+        <strong>No active calls</strong>
+        <span>New calls will appear here automatically.</span>
+      </div>`;
   }
 
-  return calls
-    .map((c) => {
+  return `
+    <div class="live-panel-summary">
+      <span><span class="live-pulse-dot"></span> ${calls.length} call${calls.length === 1 ? "" : "s"} in progress</span>
+      <span class="live-panel-refresh">Updates automatically</span>
+    </div>
+    <div class="live-call-list">
+    ${calls.map((c) => {
       const id = c.call_id || "unknown";
       const from = c.from ? formatPhoneNumber(c.from) : "Unknown";
-      const status = c.status || "unknown";
+      const provider = c.provider === "retell" ? "Retell" : "Bland";
+      const started = c.started_at ? new Date(c.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Just now";
 
       return `
         <div class="call-card" data-call-id="${id}">
-          <div>
-            <div><strong>${from}</strong></div>
-            <div class="call-status small text-muted">${status}</div>
+          <div class="call-card-main">
+            <div class="call-avatar"><i class="ti ti-phone-incoming"></i></div>
+            <div class="call-meta">
+              <div class="call-card-topline"><strong>${escapeHtml(from)}</strong><span class="call-status-chip">LIVE</span></div>
+              <div class="call-card-subline">${provider} <span>·</span> Started ${started}</div>
+            </div>
           </div>
 
-          <div class="d-flex gap-2">
-            <button
-              class="transfer-btn btn btn-sm btn-outline-secondary"
-              data-call-id="${id}">
-              Transfer
-            </button>
+          <div class="call-card-actions">
+            ${c.provider === "bland" ? `<button class="transfer-btn live-action-btn" data-call-id="${id}"><i class="ti ti-phone-forwarded"></i> Transfer</button>` : ""}
+            <span class="call-open-hint"><i class="ti ti-chevron-right"></i></span>
           </div>
         </div>
       `;
-    })
-    .join("");
+    }).join("")}
+    </div>`;
 }
 
 function bindLiveCallPanelEvents(panel) {
@@ -941,20 +956,29 @@ function renderLiveCallsPanel(calls) {
 function openTranscriptView(callId, panel) {
   if (!panel) return;
 
+  closeTranscriptSSE();
+  closeRetellMonitor();
+  stopTranscriptPolling();
   ACTIVE_TRANSCRIPT_CALL = callId;
   ACTIVE_TRANSCRIPT_PANEL = panel;
 
+  const liveCall = LAST_LIVE_CALLS.find((call) => call.call_id === callId) || {};
+  const provider = liveCall.provider === "retell" ? "Retell live transcript" : "Bland live transcript";
   panel.innerHTML = `
-    <div class="transcript-header d-flex justify-content-between align-items-center mb-2">
-      <button class="back-to-live-calls btn btn-sm btn-outline-secondary">← Back</button>
-      <div class="small text-muted">${callId}</div>
+    <div class="transcript-header">
+      <button class="back-to-live-calls live-back-btn"><i class="ti ti-arrow-left"></i> All live calls</button>
+      <div class="transcript-call-label"><span class="live-pulse-dot"></span> ${provider}</div>
     </div>
-
-    <div class="live-transcript-container"></div>
+    <div class="transcript-call-summary">
+      <div><strong>${escapeHtml(liveCall.from ? formatPhoneNumber(liveCall.from) : "Unknown caller")}</strong><span>Conversation in progress</span></div>
+      <span class="transcript-connection-status" data-transcript-status>Connecting…</span>
+    </div>
+    <div class="live-transcript-container"><div class="transcript-connecting"><i class="ti ti-loader-2"></i> Waiting for transcript…</div></div>
   `;
 
   panel.querySelector(".back-to-live-calls")?.addEventListener("click", () => {
     closeTranscriptSSE();
+    closeRetellMonitor();
     stopTranscriptPolling();
     ACTIVE_TRANSCRIPT_CALL = null;
     ACTIVE_TRANSCRIPT_PANEL = null;
@@ -962,8 +986,138 @@ function openTranscriptView(callId, panel) {
   });
 
   loadTranscriptHistory(callId, panel);
-  openTranscriptSSE(callId, panel);
-  startTranscriptPolling(callId, panel);
+  if (liveCall.provider === "retell") {
+    openRetellMonitor(liveCall, panel);
+  } else {
+    setTranscriptStatus(panel, "Connected · Bland stream");
+    openTranscriptSSE(callId, panel);
+    startTranscriptPolling(callId, panel);
+  }
+}
+
+function setTranscriptStatus(panel, text, tone = "") {
+  const status = panel?.querySelector("[data-transcript-status]");
+  if (!status) return;
+  status.textContent = text;
+  status.className = `transcript-connection-status ${tone}`.trim();
+}
+
+function normalizeRetellTranscriptEvent(event) {
+  let raw = event;
+  if (!Array.isArray(raw)) {
+    raw = raw?.transcript || raw?.transcript_object || raw?.turns || raw;
+  }
+  const snapshot = Array.isArray(raw);
+  if (!snapshot) raw = raw ? [raw] : [];
+
+  return raw
+    .filter((item) => item && typeof item === "object")
+    .map((item, index) => {
+      const roleValue = String(item.role || item.speaker || "user").toLowerCase();
+      const role = ["agent", "assistant", "ai"].includes(roleValue) ? "agent" : "user";
+      const text = item.text || item.content || item.transcript || "";
+      let sequence = Number(item.sequence || item.turn_index || item.index);
+      if (!Number.isFinite(sequence) || sequence < 1) {
+        if (snapshot) sequence = index + 1;
+        else sequence = RETELL_LAST_ROLE === role ? RETELL_LAST_SEQUENCE : RETELL_LAST_SEQUENCE + 1;
+      }
+      RETELL_LAST_ROLE = role;
+      RETELL_LAST_SEQUENCE = Math.max(RETELL_LAST_SEQUENCE, sequence);
+      return { sequence, role, text: String(text).trim() };
+    })
+    .filter((turn) => turn.text);
+}
+
+function upsertTranscriptTurn(turn, panel) {
+  const container = panel?.querySelector(".live-transcript-container");
+  if (!container) return;
+  container.querySelector(".transcript-connecting")?.remove();
+  const selector = `.transcript-row[data-seq="${turn.sequence}"]`;
+  const existing = container.querySelector(selector);
+  if (existing) {
+    const bubble = existing.querySelector(".bubble");
+    if (bubble) bubble.textContent = turn.text || "";
+    return;
+  }
+  renderTranscriptTurn(turn, panel);
+}
+
+function persistRetellTranscript(callId, turns) {
+  if (!turns.length) return;
+  fetch(`/test/api/calls/${encodeURIComponent(callId)}/live-transcript/save/`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": window.HOSTHUB_CONFIG.csrfToken,
+    },
+    body: JSON.stringify({ turns }),
+  }).catch((error) => console.warn("Retell transcript persistence failed", error));
+}
+
+function openRetellMonitor(call, panel) {
+  RETELL_LAST_ROLE = null;
+  RETELL_LAST_SEQUENCE = 0;
+  const publicKey = window.HOSTHUB_CONFIG.retellPublicKey;
+  if (!publicKey) {
+    setTranscriptStatus(panel, "Retell monitoring is not configured", "error");
+    const container = panel?.querySelector(".live-transcript-container");
+    if (container) container.innerHTML = '<div class="transcript-connecting transcript-error"><i class="ti ti-alert-circle"></i> Add RETELL_PUBLIC_KEY to enable live Retell transcripts.</div>';
+    return;
+  }
+  if (!window.RetellClient) {
+    setTranscriptStatus(panel, "Loading Retell monitor…");
+    const onReady = () => {
+      if (ACTIVE_TRANSCRIPT_CALL === call.call_id) openRetellMonitor(call, panel);
+    };
+    const onError = () => {
+      setTranscriptStatus(panel, "Retell monitor unavailable", "error");
+    };
+    window.addEventListener("retell-sdk-ready", onReady, { once: true });
+    window.addEventListener("retell-sdk-error", onError, { once: true });
+    return;
+  }
+
+  try {
+    if (!RETELL_CLIENT) RETELL_CLIENT = new window.RetellClient({ key: publicKey });
+    const providerCallId = call.provider_call_id || String(call.call_id).replace(/^retell_/, "");
+    const monitor = RETELL_CLIENT.monitorCall({
+      call_id: providerCallId,
+      hooks: {
+        onStatus: (status) => {
+          const label = typeof status === "string" ? status : (status?.status || "Connected");
+          setTranscriptStatus(panel, `Retell · ${label}`);
+        },
+        onTranscript: (event) => {
+          const turns = normalizeRetellTranscriptEvent(event);
+          turns.forEach((turn) => upsertTranscriptTurn(turn, panel));
+          persistRetellTranscript(call.call_id, turns);
+          setTranscriptStatus(panel, "Connected · live transcript", "connected");
+        },
+        onError: (error) => {
+          console.error("Retell monitor error", error);
+          setTranscriptStatus(panel, "Transcript connection interrupted", "error");
+        },
+      },
+    });
+    ACTIVE_RETELL_MONITOR = monitor;
+    setTranscriptStatus(panel, "Connected · waiting for speech", "connected");
+  } catch (error) {
+    console.error("Unable to start Retell monitor", error);
+    setTranscriptStatus(panel, "Unable to connect to Retell", "error");
+  }
+}
+
+function closeRetellMonitor() {
+  const monitor = ACTIVE_RETELL_MONITOR;
+  ACTIVE_RETELL_MONITOR = null;
+  if (!monitor) return;
+  // SDK versions may expose a non-destructive close/disconnect method. Never
+  // call end() here because that would terminate the customer's call.
+  const close = monitor.close || monitor.disconnect || monitor.stopListening;
+  if (typeof close === "function") {
+    try { close.call(monitor); } catch (error) { console.warn("Retell monitor close failed", error); }
+  }
 }
 
 async function loadTranscriptHistory(callId, panel) {
@@ -974,8 +1128,9 @@ async function loadTranscriptHistory(callId, panel) {
     const container = panel?.querySelector(".live-transcript-container");
     if (!container) return;
 
-    container.innerHTML = "";
-    (data.turns || []).forEach((turn) => renderTranscriptTurn(turn, panel));
+    const turns = data.turns || [];
+    if (turns.length) container.querySelector(".transcript-connecting")?.remove();
+    turns.forEach((turn) => upsertTranscriptTurn(turn, panel));
     container.scrollTop = container.scrollHeight;
   } catch (e) {
     console.error("Failed to load transcript history", e);
@@ -998,7 +1153,7 @@ function renderTranscriptTurn(turn, panel) {
 
   div.innerHTML = `
     <div class="bubble">
-      ${turn.text}
+      ${escapeHtml(turn.text)}
     </div>
   `;
 
@@ -1115,12 +1270,6 @@ async function pollLiveCalls() {
   try {
     const res = await fetch(LIVE_CALLS_ENDPOINT, { credentials: "same-origin" });
     const data = await res.json();
-
-    console.log("Live calls API response:", data);
-    console.log("Calls array:", data.calls);
-    if (data.calls && data.calls.length > 0) {
-      console.log("First call object:", data.calls[0]);
-    }
 
     if (!data || !data.ok) {
       LAST_LIVE_CALLS = [];
