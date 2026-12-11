@@ -376,16 +376,20 @@ def bland_live_calls(request):
             "calls": []
         }, status=200)
     
-    allowed_locations_ids = access.locations.filter(is_active=True).values_list("id", flat=True)
-
-    allowed_numbers = {
-        _normalize_phone_number(number)
-        for number in PhoneNumber.objects.filter(
-            account=access.account,
-            location_id__in=allowed_locations_ids,
-            is_active=True,
-        ).values_list("number", flat=True)
+    allowed_locations_ids = list(
+        access.locations.filter(is_active=True).values_list("id", flat=True)
+    )
+    has_multiple_locations = len(allowed_locations_ids) > 1
+    accessible_phones = PhoneNumber.objects.filter(
+        account=access.account,
+        location_id__in=allowed_locations_ids,
+        is_active=True,
+    ).select_related("location")
+    phone_by_number = {
+        _normalize_phone_number(phone.number): phone
+        for phone in accessible_phones
     }
+    allowed_numbers = set(phone_by_number)
 
 
     calls = []
@@ -412,6 +416,7 @@ def bland_live_calls(request):
             continue
         if normalized_to not in allowed_numbers:
             continue
+        phone = phone_by_number[normalized_to]
 
         # sync into callsession
         CallSession.objects.update_or_create(
@@ -435,6 +440,7 @@ def bland_live_calls(request):
             "to":normalized_to,
             "started_at":c.get("started_at"),
             "status":c.get("status"),
+            "location_name": phone.location.name if has_multiple_locations else None,
         })
 
     # Retell does not need an API list call for this first milestone. Its
@@ -454,6 +460,7 @@ def bland_live_calls(request):
         normalized_to = _normalize_phone_number(session.to_number)
         if not normalized_to or normalized_to not in allowed_numbers:
             continue
+        phone = phone_by_number[normalized_to]
         calls.append({
             "call_id": session.call_id,
             "provider": "retell",
@@ -462,6 +469,7 @@ def bland_live_calls(request):
             "to": normalized_to,
             "started_at": session.started_at.isoformat() if session.started_at else None,
             "status": "active",
+            "location_name": phone.location.name if has_multiple_locations else None,
         })
 
     response_payload = {"ok": True, "count": len(calls), "calls": calls}

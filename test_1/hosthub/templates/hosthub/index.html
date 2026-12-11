@@ -608,7 +608,8 @@
     activeHostStatus: "{{ active_host_status|default:'needs_action'|escapejs }}",
     csrfToken: "{{ csrf_token }}",
     sseToken: "{{ HOSTHUB_SSE_TOKEN|default:''|escapejs }}",
-    retellPublicKey: "{{ RETELL_PUBLIC_KEY|default:''|escapejs }}"
+    retellPublicKey: "{{ RETELL_PUBLIC_KEY|default:''|escapejs }}",
+    hasMultipleLocations: {{ has_multiple_locations|yesno:"true,false" }}
     };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>

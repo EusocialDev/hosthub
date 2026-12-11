@@ -936,6 +936,21 @@ transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
     color: #c3c8d0;
 }
 
+.call-location {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 5px;
+    color: #475467;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.call-location i {
+    color: #16803d;
+    font-size: 14px;
+}
+
 .call-status-chip {
     padding: 3px 7px;
     border-radius: 999px;

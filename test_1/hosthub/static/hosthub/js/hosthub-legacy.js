@@ -910,6 +910,9 @@ function getLiveCallsPanelHTML(calls) {
       const from = c.from ? formatPhoneNumber(c.from) : "Unknown";
       const provider = c.provider === "retell" ? "Retell" : "Bland";
       const started = c.started_at ? new Date(c.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Just now";
+      const location = window.HOSTHUB_CONFIG.hasMultipleLocations && c.location_name
+        ? `<div class="call-location"><i class="ti ti-map-pin"></i> ${escapeHtml(c.location_name)}</div>`
+        : "";
 
       return `
         <div class="call-card" data-call-id="${id}">
@@ -918,6 +921,7 @@ function getLiveCallsPanelHTML(calls) {
             <div class="call-meta">
               <div class="call-card-topline"><strong>${escapeHtml(from)}</strong><span class="call-status-chip">LIVE</span></div>
               <div class="call-card-subline">${provider} <span>·</span> Started ${started}</div>
+              ${location}
             </div>
           </div>
 
