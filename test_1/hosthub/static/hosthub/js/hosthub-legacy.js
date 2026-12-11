@@ -969,6 +969,13 @@ function openTranscriptView(callId, panel) {
 
   const liveCall = LAST_LIVE_CALLS.find((call) => call.call_id === callId) || {};
   const provider = liveCall.provider === "retell" ? "Retell live transcript" : "Bland live transcript";
+  const takeoverAction = liveCall.provider === "retell" ? `
+    <div class="transcript-actions">
+      <button type="button" class="take-over-btn" data-call-id="${escapeHtml(callId)}">
+        <i class="ti ti-microphone"></i> Take over call
+      </button>
+      <span class="take-over-help">You will speak directly with the caller.</span>
+    </div>` : "";
   panel.innerHTML = `
     <div class="transcript-header">
       <button class="back-to-live-calls live-back-btn"><i class="ti ti-arrow-left"></i> All live calls</button>
@@ -978,16 +985,24 @@ function openTranscriptView(callId, panel) {
       <div><strong>${escapeHtml(liveCall.caller_name || (liveCall.from ? formatPhoneNumber(liveCall.from) : "Unknown caller"))}</strong><span>${liveCall.caller_name ? `${escapeHtml(formatPhoneNumber(liveCall.from || ""))} · ` : ""}Conversation in progress</span></div>
       <span class="transcript-connection-status" data-transcript-status>Connecting…</span>
     </div>
+    ${takeoverAction}
     <div class="live-transcript-container"><div class="transcript-connecting"><i class="ti ti-loader-2"></i> Waiting for transcript…</div></div>
   `;
 
   panel.querySelector(".back-to-live-calls")?.addEventListener("click", () => {
+    if (panel.classList.contains("retell-taken-over") && !window.confirm("You are speaking with the caller. Leaving this view will disconnect the call. Continue?")) {
+      return;
+    }
     closeTranscriptSSE();
     closeRetellMonitor();
     stopTranscriptPolling();
     ACTIVE_TRANSCRIPT_CALL = null;
     ACTIVE_TRANSCRIPT_PANEL = null;
     renderLiveCallsPanel(LAST_LIVE_CALLS);
+  });
+
+  panel.querySelector(".take-over-btn")?.addEventListener("click", () => {
+    takeOverRetellCall(panel);
   });
 
   loadTranscriptHistory(callId, panel);
@@ -1005,6 +1020,52 @@ function setTranscriptStatus(panel, text, tone = "") {
   if (!status) return;
   status.textContent = text;
   status.className = `transcript-connection-status ${tone}`.trim();
+}
+
+function setTakeOverState(panel, takenOver) {
+  if (!panel) return;
+  panel.classList.toggle("retell-taken-over", takenOver);
+  const button = panel.querySelector(".take-over-btn");
+  if (!button) return;
+  if (takenOver) {
+    button.disabled = true;
+    button.classList.add("taken-over");
+    button.innerHTML = '<i class="ti ti-phone-call"></i> You are speaking';
+    const help = panel.querySelector(".take-over-help");
+    if (help) help.textContent = "The AI host has stopped for this call.";
+  } else {
+    button.disabled = false;
+    button.classList.remove("taken-over");
+    button.innerHTML = '<i class="ti ti-microphone"></i> Take over call';
+  }
+}
+
+async function takeOverRetellCall(panel) {
+  const monitor = ACTIVE_RETELL_MONITOR;
+  const button = panel?.querySelector(".take-over-btn");
+  if (!monitor || typeof monitor.takeOver !== "function") {
+    setTranscriptStatus(panel, "Take over is not available yet", "error");
+    return;
+  }
+  if (!window.confirm("Take over this call? The AI will stop permanently and you will speak directly with the caller.")) {
+    return;
+  }
+
+  if (button) {
+    button.disabled = true;
+    button.innerHTML = '<i class="ti ti-loader-2"></i> Requesting microphone…';
+  }
+  setTranscriptStatus(panel, "Allow microphone access to take over…");
+
+  try {
+    await monitor.takeOver();
+    setTakeOverState(panel, true);
+    setTranscriptStatus(panel, "You are speaking with the caller", "connected");
+  } catch (error) {
+    console.error("Retell take over failed", error);
+    setTakeOverState(panel, false);
+    setTranscriptStatus(panel, "Take over canceled or unavailable", "error");
+  }
 }
 
 function normalizeRetellTranscriptEvent(event) {
@@ -1128,7 +1189,13 @@ function openRetellMonitor(call, panel) {
       hooks: {
         onStatus: (status) => {
           const label = typeof status === "string" ? status : (status?.status || "Connected");
-          setTranscriptStatus(panel, `Retell · ${label}`);
+          const normalized = String(label).toLowerCase();
+          if (normalized === "taken_over") {
+            setTakeOverState(panel, true);
+            setTranscriptStatus(panel, "You are speaking with the caller", "connected");
+          } else {
+            setTranscriptStatus(panel, `Retell · ${label}`);
+          }
         },
         onTranscript: (event) => {
           const extractedName = extractRetellToolName(event);
@@ -1140,6 +1207,11 @@ function openRetellMonitor(call, panel) {
         onError: (error) => {
           console.error("Retell monitor error", error);
           setTranscriptStatus(panel, "Transcript connection interrupted", "error");
+        },
+        onEnd: () => {
+          const button = panel?.querySelector(".take-over-btn");
+          if (button) button.disabled = true;
+          setTranscriptStatus(panel, "Call ended", "error");
         },
       },
     });

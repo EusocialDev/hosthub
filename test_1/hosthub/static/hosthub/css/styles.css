@@ -1076,6 +1076,58 @@ transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 .transcript-connection-status.connected { color: #16803d; }
 .transcript-connection-status.error { color: #b42318; }
 
+.transcript-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border: 1px solid #f3d3d0;
+    border-radius: 12px;
+    background: #fffafa;
+}
+
+.take-over-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid #d92d20;
+    border-radius: 9px;
+    padding: 8px 11px;
+    color: #b42318;
+    background: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    transition: background .15s ease, border-color .15s ease;
+}
+
+.take-over-btn:hover:not(:disabled) {
+    border-color: #b42318;
+    background: #fff1f0;
+}
+
+.take-over-btn:disabled {
+    cursor: wait;
+    opacity: .7;
+}
+
+.take-over-btn.taken-over {
+    border-color: #16803d;
+    color: #16803d;
+    background: #eaf8ee;
+    cursor: default;
+    opacity: 1;
+}
+
+.take-over-help {
+    color: #667085;
+    font-size: 11px;
+}
+
+.retell-taken-over .live-transcript-container {
+    border-color: #a7dfb7;
+}
+
 .transcript-connecting {
     display: grid;
     place-items: center;
