@@ -908,6 +908,7 @@ function getLiveCallsPanelHTML(calls) {
     ${calls.map((c) => {
       const id = c.call_id || "unknown";
       const from = c.from ? formatPhoneNumber(c.from) : "Unknown";
+      const callerName = c.caller_name ? escapeHtml(c.caller_name) : "";
       const provider = c.provider === "retell" ? "Retell" : "Bland";
       const started = c.started_at ? new Date(c.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Just now";
       const location = window.HOSTHUB_CONFIG.hasMultipleLocations && c.location_name
@@ -919,8 +920,8 @@ function getLiveCallsPanelHTML(calls) {
           <div class="call-card-main">
             <div class="call-avatar"><i class="ti ti-phone-incoming"></i></div>
             <div class="call-meta">
-              <div class="call-card-topline"><strong>${escapeHtml(from)}</strong><span class="call-status-chip">LIVE</span></div>
-              <div class="call-card-subline">${provider} <span>·</span> Started ${started}</div>
+              <div class="call-card-topline"><strong>${callerName || escapeHtml(from)}</strong><span class="call-status-chip">LIVE</span></div>
+              <div class="call-card-subline">${callerName ? `${escapeHtml(from)} <span>·</span> ` : ""}${provider} <span>·</span> Started ${started}</div>
               ${location}
             </div>
           </div>
@@ -974,7 +975,7 @@ function openTranscriptView(callId, panel) {
       <div class="transcript-call-label"><span class="live-pulse-dot"></span> ${provider}</div>
     </div>
     <div class="transcript-call-summary">
-      <div><strong>${escapeHtml(liveCall.from ? formatPhoneNumber(liveCall.from) : "Unknown caller")}</strong><span>Conversation in progress</span></div>
+      <div><strong>${escapeHtml(liveCall.caller_name || (liveCall.from ? formatPhoneNumber(liveCall.from) : "Unknown caller"))}</strong><span>${liveCall.caller_name ? `${escapeHtml(formatPhoneNumber(liveCall.from || ""))} · ` : ""}Conversation in progress</span></div>
       <span class="transcript-connection-status" data-transcript-status>Connecting…</span>
     </div>
     <div class="live-transcript-container"><div class="transcript-connecting"><i class="ti ti-loader-2"></i> Waiting for transcript…</div></div>
@@ -1041,6 +1042,34 @@ function normalizeRetellTranscriptEvent(event) {
     .filter((turn) => turn.text);
 }
 
+function extractRetellToolName(event) {
+  const items = Array.isArray(event) ? event : [event];
+  const inspect = (value, depth = 0) => {
+    if (!value || depth > 3) return "";
+    if (typeof value === "string") {
+      try { value = JSON.parse(value); } catch (_) { return ""; }
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+    for (const key of ["user_name", "caller_name"]) {
+      if (typeof value[key] === "string" && value[key].trim()) return value[key].trim();
+    }
+    for (const key of ["arguments", "args", "input", "parameters", "content", "result"]) {
+      const found = inspect(value[key], depth + 1);
+      if (found) return found;
+    }
+    return "";
+  };
+
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const role = String(item.role || item.type || "").toLowerCase();
+    if (["agent", "assistant", "user", "caller"].includes(role)) continue;
+    const name = inspect(item);
+    if (name) return name;
+  }
+  return "";
+}
+
 function upsertTranscriptTurn(turn, panel) {
   const container = panel?.querySelector(".live-transcript-container");
   if (!container) return;
@@ -1055,8 +1084,8 @@ function upsertTranscriptTurn(turn, panel) {
   renderTranscriptTurn(turn, panel);
 }
 
-function persistRetellTranscript(callId, turns) {
-  if (!turns.length) return;
+function persistRetellTranscript(callId, turns, callerName = "") {
+  if (!turns.length && !callerName) return;
   fetch(`/test/api/calls/${encodeURIComponent(callId)}/live-transcript/save/`, {
     method: "POST",
     credentials: "same-origin",
@@ -1064,7 +1093,7 @@ function persistRetellTranscript(callId, turns) {
       "Content-Type": "application/json",
       "X-CSRFToken": window.HOSTHUB_CONFIG.csrfToken,
     },
-    body: JSON.stringify({ turns }),
+    body: JSON.stringify({ turns, caller_name: callerName }),
   }).catch((error) => console.warn("Retell transcript persistence failed", error));
 }
 
@@ -1102,9 +1131,10 @@ function openRetellMonitor(call, panel) {
           setTranscriptStatus(panel, `Retell · ${label}`);
         },
         onTranscript: (event) => {
+          const extractedName = extractRetellToolName(event);
           const turns = normalizeRetellTranscriptEvent(event);
           turns.forEach((turn) => upsertTranscriptTurn(turn, panel));
-          persistRetellTranscript(call.call_id, turns);
+          persistRetellTranscript(call.call_id, turns, extractedName);
           setTranscriptStatus(panel, "Connected · live transcript", "connected");
         },
         onError: (error) => {

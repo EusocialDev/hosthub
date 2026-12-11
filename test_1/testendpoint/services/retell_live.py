@@ -6,6 +6,7 @@ from dateutil import parser as dateparser
 
 from testendpoint.models import CallSession, PhoneNumber
 from testendpoint.services.retell_adapter import _timestamp_to_datetime
+from testendpoint.services.caller_identity import enrich_call_session_name, extracted_retell_name
 from testendpoint.utils.phone import _normalize_phone_number
 
 
@@ -98,4 +99,9 @@ def ingest_retell_live_event(payload: dict) -> CallSession | None:
         session.status = CallSession.Status.ACTIVE
         update_fields.append("status")
     session.save(update_fields=list(dict.fromkeys(update_fields)))
+    enrich_call_session_name(
+        session,
+        phone,
+        fallback_name=extracted_retell_name(call),
+    )
     return session

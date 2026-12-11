@@ -16,6 +16,7 @@ import re
 
 from testendpoint.services.access import get_visible_calls_queryset
 from testendpoint.services.retell_live import ingest_retell_live_event
+from testendpoint.services.caller_identity import enrich_call_session_name
 
 # ---- API Helper ----
 def get_api_headers():
@@ -419,7 +420,7 @@ def bland_live_calls(request):
         phone = phone_by_number[normalized_to]
 
         # sync into callsession
-        CallSession.objects.update_or_create(
+        session, _ = CallSession.objects.update_or_create(
             call_id=call_id,
             defaults={
                 "provider": CallSession.Provider.BLAND,
@@ -431,6 +432,7 @@ def bland_live_calls(request):
                 "last_event_at": timezone.now(),
             }
         )
+        enrich_call_session_name(session, phone)
 
         calls.append({
             "call_id":c.get("call_id"),
@@ -438,6 +440,7 @@ def bland_live_calls(request):
             "provider_call_id": c.get("call_id"),
             "from":c.get("from"),
             "to":normalized_to,
+            "caller_name": session.caller_name if session.caller_name else None,
             "started_at":c.get("started_at"),
             "status":c.get("status"),
             "location_name": phone.location.name if has_multiple_locations else None,
@@ -467,6 +470,7 @@ def bland_live_calls(request):
             "provider_call_id": session.provider_call_id or session.call_id.removeprefix("retell_"),
             "from": session.from_number,
             "to": normalized_to,
+            "caller_name": session.caller_name or None,
             "started_at": session.started_at.isoformat() if session.started_at else None,
             "status": "active",
             "location_name": phone.location.name if has_multiple_locations else None,

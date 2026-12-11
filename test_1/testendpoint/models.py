@@ -232,6 +232,9 @@ class CallSession(models.Model):
         db_index=True,
         help_text="The call identifier used by the provider (for example, Retell's call_id).",
     )
+    caller_name = models.CharField(max_length=255, blank=True, default="")
+    caller_name_source = models.CharField(max_length=30, blank=True, default="")
+    caller_name_lookup_attempted_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

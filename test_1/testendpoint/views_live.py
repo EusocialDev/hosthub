@@ -12,6 +12,7 @@ from testendpoint.utils.phone import _normalize_phone_number
 
 from testendpoint.models import CallAlert, CallSession, TranscriptTurn, PhoneNumber
 from testendpoint.sse import publish
+from testendpoint.services.caller_identity import clean_caller_name
 
 @require_GET
 def live_alerts_poll(request):
@@ -182,6 +183,12 @@ def save_live_transcript(request, call_id: str):
         payload = json.loads(request.body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return JsonResponse({"ok": False, "error": "Invalid JSON"}, status=400)
+
+    extracted_name = clean_caller_name(payload.get("caller_name"))
+    if extracted_name and session.caller_name_source != "ghl_contact":
+        session.caller_name = extracted_name
+        session.caller_name_source = "retell_tool"
+        session.save(update_fields=["caller_name", "caller_name_source", "updated_at"])
 
     turns = _retell_turns_from_payload(payload)
     if not turns:
